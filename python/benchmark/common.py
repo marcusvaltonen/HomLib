@@ -132,12 +132,12 @@ class FeatureMatcher(ABC):
         ...
 
     def extract(self, path):
-        """Cached _extract(): holds up to 2 entries and evicts the most-recently inserted
-        one when full, so that the first image (the anchor in a 1-vs-many sequence) stays
-        cached while the second image rotates."""
-        if path not in self._cache:
+        """Cached _extract(): holds up to 2 entries, LRU eviction."""
+        if path in self._cache:
+            self._cache[path] = self._cache.pop(path)
+        else:
             if len(self._cache) >= 2:
-                self._cache.pop(next(reversed(self._cache)))
+                self._cache.pop(next(iter(self._cache)))
             self._cache[path] = self._extract(path)
         return self._cache[path]
 
