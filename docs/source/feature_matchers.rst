@@ -27,7 +27,7 @@ End-to-end systems (LoMa) override :meth:`match` directly.
      - Returns
      - Reference
    * - :ref:`SIFT <fm_sift>`
-     - Points, Orientation
+     - Points, Orientation, ScaleAndOrientation
      - BFMatcher + ratio test
      - ``ScaleOrientationMatchResult``
      - :cite:`Lowe2004`
@@ -80,7 +80,7 @@ SIFT
 
 Scale-Invariant Feature Transform :cite:`Lowe2004`.
 
-- **Supported feature types:** Points, Orientation
+- **Supported feature types:** Points, Orientation, ScaleAndOrientation
 - **Detector/descriptor:** OpenCV ``SIFT_create``
 - **Matcher:** BFMatcher + Lowe's ratio test (default threshold 0.8)
 - **Returns:** ``ScaleOrientationMatchResult`` with angles (from ``cv2.KeyPoint.angle``,
