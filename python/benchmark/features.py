@@ -63,9 +63,12 @@ class SIFT(FeatureMatcher):
             from lightglue import SIFT as LightGlueSIFT
             self._device = ("cuda" if torch.cuda.is_available()
                             else "mps" if torch.backends.mps.is_available() else "cpu")
+            # origin="center": (0,0) at the center of the top-left pixel, as in OpenCV
             self._extractor = LightGlueSIFT(
                 max_num_keypoints=num_features, origin="center").eval().to(self._device)
             if self._extractor.conf.backend == "opencv":
+                # LightGlue's OpenCV SIFT lacks precise upscaling, which shifts
+                # keypoints of the upscaled octave; override with our own (OpenCV >= 4.8)
                 c = self._extractor.conf
                 try:
                     self._extractor.sift = cv2.SIFT_create(
