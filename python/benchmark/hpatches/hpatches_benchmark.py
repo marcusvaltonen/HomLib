@@ -161,17 +161,27 @@ class HPatchesBenchmark(Benchmark):
         """The files saved before the settings were the results alone: their settings are None.
         The files saved before --protocol used the original protocol.  A null share of the true
         inliers found is NaN, and a null corner error is infinite (older files have NaN and
-        Infinity instead)."""
+        Infinity instead).  New files save each run as a dict with field names; old files save
+        them as lists."""
         with open(path) as f:
             data = json.load(f)
+        kind = data.get("kind")
+        if kind is not None and kind != "HPatchesResults":
+            raise ValueError(f"{path}: expected HPatchesResults, got {kind}")
         run = data.get("run") if "settings" in data else None
         settings, results = ((None, data) if "settings" not in data
                              else ({"protocol": "original", **data["settings"]}, data["results"]))
         for per_pair in results.values():
-            for runs in per_pair.values():
-                for r in runs:
-                    r[0] = np.nan if r[0] is None else r[0]
-                    r[1] = np.inf if r[1] is None else r[1]
+            for key, runs in per_pair.items():
+                for i, r in enumerate(runs):
+                    if isinstance(r, dict):
+                        r['recall'] = np.nan if r['recall'] is None else r['recall']
+                        r['corner_error'] = np.inf if r['corner_error'] is None else r['corner_error']
+                        runs[i] = HPatchesRun(**r)
+                    else:
+                        r[0] = np.nan if r[0] is None else r[0]
+                        r[1] = np.inf if r[1] is None else r[1]
+                        runs[i] = HPatchesRun(*r)
         return HPatchesResults(per_solver=results, settings=settings, run=run)
 
     def compare(self, path_a, path_b):
@@ -179,6 +189,7 @@ class HPatchesBenchmark(Benchmark):
         the true inliers found and AUC@5, averaged over the seeds of each pair, with their
         standard errors over the pairs; and the ratio of the median times."""
         a, b = self.compare_preamble(path_a, path_b)
+        # With two runs of glue-factory's protocol, also all the pairs together, as its AUCs
         overall = all(s is not None and s["protocol"] == "gluefactory" for s in (a.settings, b.settings))
         ra, rb = a.data, b.data
         print(f"{'Solver':<46s} {'Sequences':<13s} {'Inliers found':>18s} {'AUC@5':>18s} {'Time':>7s}")
@@ -188,7 +199,7 @@ class HPatchesBenchmark(Benchmark):
                 if not keys:
                     continue
                 d_recall = (self._per_pair(rb, name, keys, 0) - self._per_pair(ra, name, keys, 0)) * 100
-                d_recall = d_recall[np.isfinite(d_recall)]
+                d_recall = d_recall[np.isfinite(d_recall)]   # without the pairs with no true inlier
                 d_auc = (self._per_pair(rb, name, keys, 1) - self._per_pair(ra, name, keys, 1)) * 100
                 ratio = np.median(self._per_pair(rb, name, keys, 2)) / np.median(self._per_pair(ra, name, keys, 2))
                 mean_recall = d_recall.mean() if len(d_recall) else np.nan
@@ -209,7 +220,9 @@ class HPatchesBenchmark(Benchmark):
                 if not runs:
                     continue
                 recall, err, t = (np.array(v, dtype=float) for v in zip(*runs))
+                # The pairs with no true inlier (--protocol gluefactory) have no share of them found
                 recall = recall[np.isfinite(recall)]
+                # AUC of the cumulative error curve up to each threshold
                 aucs = [np.mean(np.maximum(0, 1 - err / th)) * 100 for th in (1, 3, 5, 10)]
                 recall = f"{np.mean(recall) * 100:12.2f}%" if len(recall) else f"{'n/a':>13s}"
                 print(f"{name:<46s} {k:<13s} {recall}"
@@ -306,7 +319,8 @@ def main():
                         non_minimal_solver=args.non_minimal_solver)
         # Strict JSON: null for the share of the true inliers found of a pair with none (NaN), and
         # for the corner error of a failure (infinite); load_results maps them back
-        strict = {name: {key: [[v if np.isfinite(v) else None for v in run] for run in runs]
+        strict = {name: {key: [HPatchesRun(*(None if not np.isfinite(v) else v for v in run))
+                               for run in runs]
                          for key, runs in per_pair.items()} for name, per_pair in results.data.items()}
         benchmark.save_results(args.output, HPatchesResults(per_solver=strict, settings=settings), allow_nan=False)
     benchmark.print_results(results, overall=args.protocol == "gluefactory")

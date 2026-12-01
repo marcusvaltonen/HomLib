@@ -92,7 +92,7 @@ import homlib
 # common.py is in the parent directory (benchmark/)
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from common import (  # noqa: E402
-    BACKENDS, Benchmark, BenchmarkResults, inlier_indices, make_estimator, map_points)
+    BACKENDS, Benchmark, BenchmarkResults, inlier_indices, make_estimator, map_points, run_info)
 
 # The scenes of each split and the scale of their reconstruction (to metres), as the benchmark's
 # dataset_configuration.yaml
@@ -238,8 +238,21 @@ class HEBBenchmark(Benchmark):
     def load_results(self, path):
         with open(path) as f:
             raw = json.load(f)
-        return HEBResults(per_config=raw.get("results", raw),
-                          settings=raw.get("settings"), run=raw.get("run"))
+        kind = raw.get("kind")
+        if kind == "HEBTuneSettings":
+            raise ValueError(f"{path}: this is a tune settings file, not test results "
+                             "(pass it to 'test --settings', not 'compare')")
+        if kind is not None and kind != "HEBResults":
+            raise ValueError(f"{path}: expected HEBResults, got {kind}")
+        if "results" in raw:
+            results = raw["results"]
+        else:
+            results = {k: v for k, v in raw.items() if k not in ("run", "settings", "kind")}
+        for per_scene in results.values():
+            for per_pair in per_scene.values():
+                for pair, runs in per_pair.items():
+                    per_pair[pair] = [HEBRun(**r) if isinstance(r, dict) else HEBRun(*r) for r in runs]
+        return HEBResults(per_config=results, settings=raw.get("settings"), run=raw.get("run"))
 
     def compare(self, path_a, path_b):
         """For the configurations of both runs (same solver, settings and iterations): the
@@ -264,9 +277,9 @@ class HEBBenchmark(Benchmark):
                     d.append(acc_b.mean(1) - acc_a.mean(1))
                     sa += list(t_a)
                     sb += list(t_b)
-                if not d:
+                if not d:   # no homography of this scene in both runs
                     continue
-                ta.append(np.nanmean(sa))
+                ta.append(np.nanmean(sa))   # the mean times per scene, averaged over the scenes as in summarize
                 tb.append(np.nanmean(sb))
                 d = 100 * np.array(d)
                 means.append(d.mean(0))
@@ -329,8 +342,9 @@ def tune(args):
         settings[name] = dict(threshold=float(best[1]), snn=float(best[2]), train_mAA=float(best[0]))
         print(f"{name:<36s} threshold {best[1]:>4} px, SNN {best[2]:.2f}: mAA (10 deg, 5 m) {best[0]:.2f}"
               + (f" ({ties} other settings as good)" if ties else ""))
-    benchmark.save_results(args.output, HEBResults(per_config=settings, settings=vars_settings(args, "train")),
-                           key="solvers", indent=1)
+    with open(args.output, "w") as f:
+        json.dump({"kind": "HEBTuneSettings", "run": run_info(),
+                   "settings": vars_settings(args, "train"), "solvers": settings}, f, indent=1)
 
 
 def vars_settings(args, split):

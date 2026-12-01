@@ -192,6 +192,17 @@ class BenchmarkResults:
         raise NotImplementedError
 
 
+def _to_json(data):
+    """Walk nested structures, converting NamedTuples to dicts for JSON."""
+    if hasattr(data, '_asdict'):
+        return {k: _to_json(v) for k, v in data._asdict().items()}
+    if isinstance(data, dict):
+        return {k: _to_json(v) for k, v in data.items()}
+    if isinstance(data, (list, tuple)):
+        return [_to_json(v) for v in data]
+    return data
+
+
 class Benchmark(ABC):
     """Base for benchmark scripts: save/load results, compare runs.
 
@@ -202,7 +213,7 @@ class Benchmark(ABC):
     about differing settings).
 
     Subclasses must set ``description`` (used by argparse) and implement
-    ``compare``, ``print_results`` and ``load_results``."""
+    ``compare`` and ``load_results``."""
 
     @property
     @abstractmethod
@@ -213,14 +224,11 @@ class Benchmark(ABC):
     def compare(self, path_a, path_b):
         """Compare two saved runs and print the differences."""
 
-    @abstractmethod
-    def print_results(self, results):
-        """Print the results table."""
-
     def save_results(self, path, results, *, key="results", **json_kwargs):
-        """Save *results* to a JSON file, adding ``run_info()``."""
+        """Save *results* to a JSON file with ``kind``, ``run_info()`` and runs as dicts."""
         with open(path, "w") as f:
-            json.dump({"run": run_info(), "settings": results.settings, key: results.data}, f, **json_kwargs)
+            json.dump({"kind": type(results).__name__, "run": run_info(),
+                       "settings": results.settings, key: _to_json(results.data)}, f, **json_kwargs)
 
     @abstractmethod
     def load_results(self, path):
@@ -250,7 +258,8 @@ def corner_error(pose, width, height, H_gt):
     """The mean distance between the image corners mapped by *pose* and by the ground-truth
     homography *H_gt*, in pixels; infinite if *pose* doesn't map every corner.
 
-    The corners are at ``(±width/2, ±height/2)`` (centered coordinates)."""
+    The points are centered on the image center, ((w - 1) / 2, (h - 1) / 2) with OpenCV's pixel
+    centers at integer coordinates: the outer corners of the image are at (±w/2, ±h/2)."""
     w, h = width / 2, height / 2
     corners = np.array([[-w, w, w, -w], [-h, -h, h, h]])
     g = H_gt @ np.vstack([corners, np.ones(4)])

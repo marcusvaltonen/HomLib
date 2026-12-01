@@ -107,8 +107,18 @@ class GrossmunsterBenchmark(Benchmark):
     def load_results(self, path):
         with open(path) as f:
             raw = json.load(f)
-        return GrossmunsterResults(per_solver=raw.get("results", raw),
-                                   settings=raw.get("settings"), run=raw.get("run"))
+        kind = raw.get("kind")
+        if kind is not None and kind != "GrossmunsterResults":
+            raise ValueError(f"{path}: expected GrossmunsterResults, got {kind}")
+        if "results" in raw:
+            results = raw["results"]
+        else:
+            results = {k: v for k, v in raw.items() if k not in ("run", "settings", "kind")}
+        for per_pair in results.values():
+            for key, runs in per_pair.items():
+                per_pair[key] = [GrossmunsterRun(**r) if isinstance(r, dict) else GrossmunsterRun(*r)
+                                 for r in runs]
+        return GrossmunsterResults(per_solver=results, settings=raw.get("settings"), run=raw.get("run"))
 
     def compare(self, path_a, path_b):
         """The differences between two runs, b - a, for the pairs and solvers of both: the errors,

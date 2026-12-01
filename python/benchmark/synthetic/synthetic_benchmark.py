@@ -163,6 +163,7 @@ class OutlierRun(NamedTuple):
 class SyntheticResults(BenchmarkResults):
     """Per-solver, per-case, per-noise results; or per-solver, per-share outlier results."""
     per_solver: dict[str, dict] = field(default_factory=dict)
+    outlier: bool = False
 
     @property
     def data(self) -> dict:
@@ -173,23 +174,46 @@ class SyntheticBenchmark(Benchmark):
     description = "Synthetic benchmark of HomLib's point solvers"
 
     def load_results(self, path):
-        """Results being ``{"outliers": results}`` with ``--outliers``.  The files saved before
-        the settings have none: their settings are ``None``; and run is ``None`` in the files
-        saved before it."""
+        """The files saved before the settings have none: their settings are ``None``; and run
+        is ``None`` in the files saved before it.  Outlier files have the data under the
+        ``"outliers"`` key (old) or in ``"results"`` with ``settings.outliers`` set (new)."""
         with open(path) as f:
             raw = json.load(f)
-        data = raw.get("results", {k: v for k, v in raw.items() if k not in ("run", "settings")})
-        return SyntheticResults(per_solver=data, settings=raw.get("settings"), run=raw.get("run"))
+        kind = raw.get("kind")
+        if kind is not None and kind != "SyntheticResults":
+            raise ValueError(f"{path}: expected SyntheticResults, got {kind}")
+        if "results" in raw:
+            data = raw["results"]
+            outlier = raw.get("settings", {}).get("outliers") is not None
+        elif "outliers" in raw:
+            data = raw["outliers"]
+            outlier = True
+        else:
+            data = {k: v for k, v in raw.items() if k not in ("run", "settings", "kind")}
+            outlier = False
+        if outlier:
+            for per_share in data.values():
+                for share, runs in per_share.items():
+                    per_share[share] = [OutlierRun(**r) if isinstance(r, dict) else OutlierRun(*r)
+                                        for r in runs]
+        else:
+            for per_case in data.values():
+                for per_noise in per_case.values():
+                    for noise, runs in per_noise.items():
+                        per_noise[noise] = [SyntheticRun(**r) if isinstance(r, dict) else SyntheticRun(*r)
+                                            for r in runs]
+        return SyntheticResults(per_solver=data, settings=raw.get("settings"), run=raw.get("run"),
+                                outlier=outlier)
 
     def compare(self, path_a, path_b):
         """The differences between two runs, b - a: the rates of no solution and (without noise)
         of missed true solutions, in percentage points with their standard errors, and the ratios
         of the median errors (with noise) and times."""
         a, b = self.compare_preamble(path_a, path_b)
-        if ("outliers" in a.data) != ("outliers" in b.data):
+        if a.outlier != b.outlier:
             raise SystemExit("can't compare a run with --outliers and a run without it")
-        if "outliers" in a.data:
-            self._compare_outliers(a.data["outliers"], b.data["outliers"])
+        if a.outlier:
+            self._compare_outliers(a.data, b.data)
             return
         ra, rb = a.data, b.data
         print(f"{'Solver':<34s} {'Case':<16s} {'Noise':>5s} {'No solution':>13s} {'Missed':>13s} "
@@ -202,6 +226,7 @@ class SyntheticBenchmark(Benchmark):
                     sa, sb = summary(runs), summary(rb[name][case][noise])
                     none = difference(sa["none"], sb["none"], sa["n"], sb["n"])
                     missed = difference(sa["missed"], sb["missed"], sa["n"], sb["n"]) if float(noise) == 0 else ""
+                    # Without noise, the median errors are close to the machine precision: no ratio
                     finite = float(noise) > 0 and np.isfinite(sa["median_error"]) and np.isfinite(sb["median_error"])
                     error = f"{sb['median_error'] / sa['median_error']:5.2f}x" if finite else "  n/a"
                     print(f"{name:<34s} {case:<16s} {float(noise):5.1f} {none:>13s} {missed:>13s} {error:>6s} "
