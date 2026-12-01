@@ -225,6 +225,68 @@ class TestBarathAffineUpgrader(unittest.TestCase):
         np.testing.assert_allclose(dets, expected_dets, rtol=0.3,
                                    err_msg="det(A_rel) should approximate (q2/q1)^2")
 
+    def test_ground_truth_homography(self):
+        """Verify against true affines from a plane-induced homography.
+
+        Derives consistent SIFT angles and scales from the Jacobian of H,
+        including critical angles (0, pi, 1e-9) that triggered the old
+        sin(alpha1) degeneracy.
+        """
+        rng = np.random.default_rng(42)
+        n = 50
+        K = np.diag([500.0, 500.0, 1.0])
+        t = np.array([0.3, 0.1, 0.0])
+        n_plane = np.array([0.0, 0.0, 1.0])
+        d = 2.0
+        H = K @ (np.eye(3) + np.outer(t, n_plane) / d) @ np.linalg.inv(K)
+        tx = np.array([[0, -t[2], t[1]], [t[2], 0, -t[0]], [-t[1], t[0], 0]])
+        F = np.linalg.inv(K).T @ tx @ np.linalg.inv(K)
+
+        pts1 = rng.uniform(-200, 200, (n, 2))
+        pts1h = np.column_stack([pts1, np.ones(n)])
+        pts2h = (H @ pts1h.T).T
+        pts2 = pts2h[:, :2] / pts2h[:, 2:3]
+
+        def _jacobian(pt):
+            hx = H @ np.array([pt[0], pt[1], 1.0])
+            w = hx[2]
+            return (H[:2, :2] - np.outer(hx[:2] / w, H[2, :2])) / w
+
+        angles1 = np.concatenate([
+            np.array([0.0, np.pi, 1e-9, np.pi / 2]),
+            rng.uniform(-np.pi, np.pi, n - 4),
+        ])
+        q1 = rng.uniform(0.5, 2.0, n)
+        angles2 = np.zeros(n)
+        q2 = np.zeros(n)
+        for i in range(n):
+            J = _jacobian(pts1[i])
+            R1 = _rotation_matrix(angles1[i])
+            Q, T = np.linalg.qr(J @ R1)
+            signs = np.sign(np.diag(T))
+            signs[signs == 0] = 1
+            Q, T = Q @ np.diag(signs), np.diag(signs) @ T
+            if np.linalg.det(Q) < 0:
+                Q, T = -Q, -T
+            angles2[i] = np.arctan2(Q[1, 0], Q[0, 0])
+            q2[i] = q1[i] * np.sqrt(abs(T[0, 0] * T[1, 1]))
+
+        inp = ScaleOrientationMatchResult(
+            points1=pts1, points2=pts2, scores=None,
+            angles1=angles1, angles2=angles2,
+            scales1=q1, scales2=q2,
+        )
+        out = BarathAffineUpgrader().upgrade(inp, F=F)
+
+        max_err = 0
+        for i in range(n):
+            J = _jacobian(pts1[i])
+            A_est = out.affines2[i] @ np.linalg.inv(out.affines1[i])
+            err = np.linalg.norm(A_est - J) / np.linalg.norm(J)
+            max_err = max(max_err, err)
+        self.assertLess(max_err, 1e-10,
+                        f"Max relative error {max_err:.2e} at machine precision")
+
 
 if __name__ == '__main__':
     unittest.main()

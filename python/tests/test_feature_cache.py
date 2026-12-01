@@ -1,5 +1,6 @@
-"""Unit tests for FeatureMatcher.extract() LRU cache."""
+"""Unit tests for FeatureMatcher.extract() LRU cache and create_matcher validation."""
 
+import argparse
 import unittest
 
 from benchmark.common import FeatureMatcher
@@ -73,6 +74,39 @@ class TestFeatureCache(unittest.TestCase):
             self.m.extract(partner)
         # anchor extracted once + 5 partners = 6
         self.assertEqual(self.m.extract_count, 6)
+
+
+class TestCreateMatcher(unittest.TestCase):
+    """Validation in create_matcher()."""
+
+    @staticmethod
+    def _args(**kwargs):
+        defaults = dict(features="sift", matcher="bfmatcher", num_features=None,
+                        lowe_ratio=None, resize=None)
+        defaults.update(kwargs)
+        return argparse.Namespace(**defaults)
+
+    def test_end_to_end_matcher_rejects_lightglue(self):
+        import sys
+        from pathlib import Path
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "benchmark"))
+        from features import create_matcher  # noqa: E402
+        with self.assertRaises(ValueError, msg="LoMa should reject --matcher lightglue"):
+            create_matcher(self._args(features="loma", matcher="lightglue"))
+
+    def test_end_to_end_matcher_accepts_default(self):
+        """LoMa with default matcher (bfmatcher) should not raise on validation;
+        it may fail later on import, but the check itself should pass."""
+        import sys
+        from pathlib import Path
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "benchmark"))
+        from features import create_matcher  # noqa: E402
+        try:
+            create_matcher(self._args(features="loma", matcher="bfmatcher"))
+        except ValueError:
+            self.fail("LoMa with default matcher should not raise ValueError")
+        except (ImportError, ModuleNotFoundError):
+            pass  # LoMa not installed, but validation passed
 
 
 if __name__ == "__main__":
