@@ -11,6 +11,7 @@ constructor parameter and dispatch in _match_features().
 
 from __future__ import annotations
 
+import warnings
 from pathlib import Path
 
 import numpy as np
@@ -54,6 +55,7 @@ class SIFT(FeatureMatcher):
             try:
                 self._sift = cv2.SIFT_create(num_features, enable_precise_upscale=True)
             except (TypeError, cv2.error):
+                warnings.warn("OpenCV < 4.8: SIFT precise upscaling unavailable", stacklevel=2)
                 self._sift = cv2.SIFT_create(num_features)
             self._matcher = BFMatcher(lowe_ratio=lowe_ratio)
         elif matcher == "lightglue":
@@ -418,64 +420,40 @@ class BarathAffineUpgrader(FeatureUpgrader):
     output_type = AffineMatchResult
 
     def upgrade(self, result, *, F):
-        n = len(result.points1)
-        affines1 = np.zeros((n, 2, 2))
-        affines2 = np.zeros((n, 2, 2))
+        nn = len(result.points1)
+        c1, s1 = np.cos(result.angles1), np.sin(result.angles1)
+        c2, s2 = np.cos(result.angles2), np.sin(result.angles2)
+        q1, q2 = result.scales1, result.scales2
 
-        for i in range(n):
-            a1, a2 = result.angles1[i], result.angles2[i]
-            q1, q2 = result.scales1[i], result.scales2[i]
-            u1, v1 = result.points1[i]
-            u2, v2 = result.points2[i]
-            c1, s1 = np.cos(a1), np.sin(a1)
-            c2, s2 = np.cos(a2), np.sin(a2)
+        # Epipolar normals: ne = (F x1)[:2], me = -(F^T x2)[:2]
+        x1h = np.column_stack([result.points1, np.ones(nn)])
+        x2h = np.column_stack([result.points2, np.ones(nn)])
+        ne = (x1h @ F.T)[:, :2]
+        me = -(x2h @ F)[:, :2]
 
-            # f values from F (row-major): F = [[f1,f2,f3],[f4,f5,f6],[f7,f8,f9]]
-            f1, f2, f3, f4, f5, f6, f7, f8, f9 = F.ravel()
+        # Solve in feature 1's frame: (p, r) = R2^T ne.  The system is triangular and
+        # avoids dividing by sin(alpha1), which the image-frame form does (via I_val).
+        p = c2 * ne[:, 0] + s2 * ne[:, 1]
+        r = -s2 * ne[:, 0] + c2 * ne[:, 1]
+        ok = np.abs(p) > 1e-12 * np.linalg.norm(ne, axis=1)
+        safe_p = np.where(ok, p, 1)
+        q_u = (c1 * me[:, 0] + s1 * me[:, 1]) / safe_p
+        ok &= np.abs(q_u) > 1e-30
+        q_v = (q2 / q1) ** 2 / np.where(ok, q_u, 1)
+        w = (-s1 * me[:, 0] + c1 * me[:, 1] - q_v * r) / safe_p
 
-            # Constants from Eq. 13-17 of the paper
-            B = u1 * f1 + v1 * f2 + f3
-            C = u1 * f4 + v1 * f5 + f6
-            D = -u2 * f1 - v2 * f4 - f7
-            E = -u2 * f2 - v2 * f5 - f8
+        # Affine frames: LAF1 = q1 R1, LAF2 = R2 U R1^T LAF1 = q1 R2 U (since R1^T R1 = I)
+        R1 = np.zeros((nn, 2, 2))
+        R1[:, 0, 0], R1[:, 0, 1], R1[:, 1, 0], R1[:, 1, 1] = c1, -s1, s1, c1
+        R2 = np.zeros((nn, 2, 2))
+        R2[:, 0, 0], R2[:, 0, 1], R2[:, 1, 0], R2[:, 1, 1] = c2, -s2, s2, c2
+        U = np.zeros((nn, 2, 2))
+        U[:, 0, 0], U[:, 0, 1], U[:, 1, 1] = q_u, w, q_v
 
-            G = B * c2 * c1 + C * s2 * c1
-            H = B * s2 * s1 - C * c2 * s1
-            I_val = -B * c2 * s1 - C * s2 * s1
-            J = B * c2 * s1 + C * s2 * s1
-
-            # Solve for q_v from the linear equation (Eq. 17 simplified):
-            # The coefficient of q_v^2 is K - G*H/I_val which is zero by trig identities.
-            # So: (G*D/I_val - E) * q_v + J * q2^2/q1^2 - G^2 * q2^2 / (I_val * q1^2) = 0
-            q_ratio_sq = q2 ** 2 / (q1 ** 2 + 1e-30)
-
-            if abs(I_val) < 1e-15:
-                # Degenerate: epipolar line nearly parallel to feature axis
-                affines1[i] = q1 * np.array([[c1, -s1], [s1, c1]])
-                affines2[i] = q2 * np.array([[c2, -s2], [s2, c2]])
-                continue
-
-            coeff_qv = G * D / I_val - E
-            const_term = J * q_ratio_sq - G ** 2 * q_ratio_sq / I_val
-
-            if abs(coeff_qv) < 1e-15:
-                affines1[i] = q1 * np.array([[c1, -s1], [s1, c1]])
-                affines2[i] = q2 * np.array([[c2, -s2], [s2, c2]])
-                continue
-
-            q_v = -const_term / coeff_qv
-            q_u = q_ratio_sq / (q_v + 1e-30)
-            w = (D - G * q_u - H * q_v) / I_val
-
-            # Reconstruct A = R2 @ [[q_u, w], [0, q_v]] @ R1^T
-            R1 = np.array([[c1, -s1], [s1, c1]])
-            R2 = np.array([[c2, -s2], [s2, c2]])
-            U = np.array([[q_u, w], [0, q_v]])
-            A = R2 @ U @ R1.T
-
-            # Individual affine frames: LAF1 = q1 * R1, LAF2 = A @ LAF1
-            affines1[i] = q1 * R1
-            affines2[i] = A @ affines1[i]
+        affines1 = q1[:, None, None] * R1
+        affines2 = np.where(ok[:, None, None],
+                            q1[:, None, None] * (R2 @ U),
+                            q2[:, None, None] * R2)
 
         return AffineMatchResult(
             points1=result.points1, points2=result.points2, scores=result.scores,
@@ -549,7 +527,7 @@ class S3EstiUpgrader(FeatureUpgrader):
         )
 
         raw_scales = 1.0 / (sa_results[0] + 1e-16)
-        raw_angles = -sa_results[1]
+        raw_angles = sa_results[1]
         pids = pid_list[0]
 
         # Take the first (best) estimate per point
@@ -577,19 +555,6 @@ class S3EstiUpgrader(FeatureUpgrader):
 # ---------------------------------------------------------------------------
 # Registry
 # ---------------------------------------------------------------------------
-
-FEATURE_TYPES = {
-    "sift": SIFT,
-    "orb": ORB,
-    "superpoint": SuperPoint,
-    "disk": DISK,
-    "aliked": ALIKED,
-    "loma": LoMa,
-    "affnet": AffNet,
-    "denseaffine": DenseAffine,
-    "pop": POP,
-}
-
 
 # ---------------------------------------------------------------------------
 # CLI helpers
@@ -623,4 +588,6 @@ def create_matcher(args):
     matchers = getattr(cls, 'cli_matchers', set())
     if matchers and args.matcher not in matchers:
         raise ValueError(f"--features {args.features} doesn't support --matcher {args.matcher}")
+    if not matchers and args.matcher != "bfmatcher":
+        raise ValueError(f"--features {args.features} matches its own points; --matcher is not supported")
     return cls.from_args(args)

@@ -27,7 +27,7 @@ End-to-end systems (LoMa) override :meth:`match` directly.
      - Returns
      - Reference
    * - :ref:`SIFT <fm_sift>`
-     - Points, Orientation, ScaleAndOrientation
+     - Points, Orientation
      - BFMatcher + ratio test
      - ``ScaleOrientationMatchResult``
      - :cite:`Lowe2004`
@@ -65,7 +65,7 @@ End-to-end systems (LoMa) override :meth:`match` directly.
      - Points, Orientation, Affine
      - End-to-end (stub)
      - ``AffineMatchResult``
-     - :cite:`Stilcrad2024`
+     - :cite:`Sun2025`
    * - :ref:`POP <fm_pop>`
      - Points
      - BFMatcher + ratio test (stub)
@@ -80,19 +80,19 @@ SIFT
 
 Scale-Invariant Feature Transform :cite:`Lowe2004`.
 
-- **Supported feature types:** Points, Orientation, ScaleAndOrientation
+- **Supported feature types:** Points, Orientation
 - **Detector/descriptor:** OpenCV ``SIFT_create``
 - **Matcher:** BFMatcher + Lowe's ratio test (default threshold 0.8)
 - **Returns:** ``ScaleOrientationMatchResult`` with angles (from ``cv2.KeyPoint.angle``,
   converted to radians) and scales (from ``cv2.KeyPoint.size``)
-- **Constructor:** ``SIFT(num_features=4000, ratio=0.8)``
+- **Constructor:** ``SIFT(num_features=4000, lowe_ratio=0.8)``
 
 With OpenCV 4.8+, uses SIFT's precise upscaling for improved keypoint accuracy.
 
 .. code-block:: python
 
    from features import SIFT
-   matcher = SIFT(num_features=4000, ratio=0.8)
+   matcher = SIFT(num_features=4000, lowe_ratio=0.8)
    result = matcher("image1.jpg", "image2.jpg")
    # result.angles1, result.angles2: N arrays of angles in radians
    # result.scales1, result.scales2: N arrays of keypoint sizes
@@ -109,7 +109,7 @@ Oriented FAST and Rotated BRIEF :cite:`Rublee2011`.
 - **Detector/descriptor:** OpenCV ``ORB_create``
 - **Matcher:** BFMatcher with Hamming distance + ratio test
 - **Returns:** ``OrientationMatchResult`` with angles (no meaningful scale)
-- **Constructor:** ``ORB(num_features=4000, ratio=0.8)``
+- **Constructor:** ``ORB(num_features=4000, lowe_ratio=0.8)``
 
 
 .. _fm_superpoint:
@@ -194,7 +194,7 @@ patches.  Matched with BFMatcher + ratio test.
 - **Detector:** ``OpenCVDetectorWithAffNetKornia`` (kornia) on top of SIFT
 - **Descriptor:** ``LAFDescriptor(HardNet)`` (kornia)
 - **Returns:** ``AffineMatchResult`` (points, angles, scales, and full 2x2 affine frames)
-- **Constructor:** ``AffNet(num_features=4000, ratio=0.8)``
+- **Constructor:** ``AffNet(num_features=4000, lowe_ratio=0.8)``
 
 Requires ``kornia`` and ``kornia_moons``.
 
@@ -342,5 +342,5 @@ Matchers and upgraders compose into pipelines:
    lomsac = homlib.LOMSAC(solver, inlier_threshold=0.07)
    x = affine_result.points1.T  # (2, N)
    y = affine_result.points2.T
-   A = affine_result.relative_affines()
+   A = affine_result.relative_affines().reshape(-1, 4).T  # 4xN
    estimate, stats = lomsac.estimate(x, y, A=A)
