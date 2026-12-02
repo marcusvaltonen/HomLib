@@ -355,5 +355,76 @@ class TestS3EstiUpgraderSign(unittest.TestCase):
         np.testing.assert_array_equal(out.scales2, known_scales)
 
 
+S3ESTI_PATHS = [
+    Path(__file__).resolve().parent.parent.parent / "thirdparty" / "S3Esti",
+    Path.home() / "S3Esti",
+]
+HPATCHES_DIRS = [
+    Path("/mnt/data/RoMAffine_datasets/hpatches-sequences-release"),
+]
+
+
+def _find_s3esti():
+    for p in S3ESTI_PATHS:
+        if (p / "abso_esti_model" / "S3Esti_ep30.pth").exists():
+            return p
+    return None
+
+
+def _find_hpatches_image():
+    for d in HPATCHES_DIRS:
+        img = d / "v_boat" / "1.ppm"
+        if img.exists():
+            return img
+    return None
+
+
+_s3esti_path = _find_s3esti()
+_hpatches_img = _find_hpatches_image()
+_skip_s3esti = _s3esti_path is None or _hpatches_img is None
+
+
+@unittest.skipIf(_skip_s3esti, "S3Esti repo/weights or HPatches images not available")
+class TestS3EstiIntegration(unittest.TestCase):
+    """End-to-end S3Esti sign test: warp a real image by +30deg, check angles."""
+
+    def test_angle_sign_real_model(self):
+        import cv2
+        from features import S3EstiUpgrader, SIFT
+
+        img_path = str(_hpatches_img)
+        img = cv2.imread(img_path)
+        h, w = img.shape[:2]
+
+        angle_deg = 30.0
+        center = (w / 2, h / 2)
+        M = cv2.getRotationMatrix2D(center, -angle_deg, 1.5)
+        warped_path = str(Path(__file__).parent / "_s3esti_warped.ppm")
+        cv2.imwrite(warped_path, cv2.warpAffine(img, M, (w, h)))
+
+        try:
+            sift = SIFT(num_features=4000, lowe_ratio=0.8)
+            sift_result = sift(img_path, warped_path)
+            self.assertGreater(len(sift_result.points1), 50)
+
+            upgrader = S3EstiUpgrader(str(_s3esti_path))
+            point_result = PointMatchResult(
+                points1=sift_result.points1,
+                points2=sift_result.points2,
+                scores=sift_result.scores,
+            )
+            out = upgrader.upgrade(point_result, path1=img_path, path2=warped_path)
+
+            diff = np.rad2deg(out.angles2 - out.angles1)
+            diff = (diff + 180) % 360 - 180
+            median_diff = np.median(diff)
+            self.assertGreater(median_diff, 0,
+                               f"S3Esti median angle diff {median_diff:+.1f} should be positive for +30deg rotation")
+            self.assertAlmostEqual(median_diff, angle_deg, delta=5.0,
+                                   msg=f"S3Esti median angle diff {median_diff:+.1f} should be near +30 deg")
+        finally:
+            Path(warped_path).unlink(missing_ok=True)
+
+
 if __name__ == '__main__':
     unittest.main()
