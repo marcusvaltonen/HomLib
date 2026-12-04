@@ -168,7 +168,8 @@ TEST_CASE("Fitzgibbon two-sided equal - k=0 (no distortion)") {
         std::mt19937 rng(42);
         std::uniform_real_distribution<double> coord(-0.8, 0.8);
         for (int i = 0; i < 5; i++) {
-            x[i] = Eigen::Vector2d(coord(rng), coord(rng));
+            // Braces draw left to right; the order of function arguments is unspecified.
+            x[i] = Eigen::Vector2d{coord(rng), coord(rng)};
             y[i] = (H * x[i].homogeneous()).hnormalized();
         }
         auto output = HomLib::FitzgibbonCVPR2001::get(x, y);
@@ -181,7 +182,7 @@ TEST_CASE("Fitzgibbon two-sided equal - k=0 (no distortion)") {
         std::mt19937 rng(42);
         std::uniform_real_distribution<double> coord(-0.8, 0.8);
         for (int i = 0; i < 20; i++) {
-            x[i] = Eigen::Vector2d(coord(rng), coord(rng));
+            x[i] = Eigen::Vector2d{coord(rng), coord(rng)};
             y[i] = (H * x[i].homogeneous()).hnormalized();
         }
         auto output = HomLib::FitzgibbonCVPR2001::get(x, y);

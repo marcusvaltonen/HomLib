@@ -96,8 +96,9 @@ TestData generate_test_data(int seed, int n_points, int n_outliers, HomLib::Dist
     std::normal_distribution<double> outlier_dist(0.0, 5.0);
     for (int i = 0; i < n_outliers; ++i) {
         int idx = indices[i];
-        inst.x1[idx] = Eigen::Vector2d(outlier_dist(rng), outlier_dist(rng));
-        inst.x2[idx] = Eigen::Vector2d(outlier_dist(rng), outlier_dist(rng));
+        // Braces draw left to right; the order of function arguments is unspecified.
+        inst.x1[idx] = Eigen::Vector2d{outlier_dist(rng), outlier_dist(rng)};
+        inst.x2[idx] = Eigen::Vector2d{outlier_dist(rng), outlier_dist(rng)};
     }
 
     TestData data;
@@ -140,10 +141,11 @@ FTestData generate_f_test_data(int seed, int n_points, int n_outliers) {
     data.n_outliers = n_outliers;
 
     for (int att = 0; att < 100; ++att) {
-        Eigen::Vector3d t(dir(rng), dir(rng), dir(rng)); t.normalize();
-        Eigen::Quaterniond q(dir(rng), dir(rng), dir(rng), dir(rng)); q.normalize();
+        // Braces draw left to right; the order of function arguments is unspecified.
+        Eigen::Vector3d t{dir(rng), dir(rng), dir(rng)}; t.normalize();
+        Eigen::Quaterniond q{dir(rng), dir(rng), dir(rng), dir(rng)}; q.normalize();
         Eigen::Matrix3d R = q.toRotationMatrix();
-        Eigen::Vector3d n(dir(rng), dir(rng), dir(rng)); n.normalize();
+        Eigen::Vector3d n{dir(rng), dir(rng), dir(rng)}; n.normalize();
         double alpha = depth(rng) / n(2);
         data.H = alpha * R + t * n.transpose();
         data.F = skew3(t) * R;
@@ -175,8 +177,9 @@ FTestData generate_f_test_data(int seed, int n_points, int n_outliers) {
         if (!ok) continue;
         // Add outliers by corrupting the last n_outliers correspondences
         for (int i = n_points - n_outliers; i < n_points; ++i) {
-            data.x[i] = Eigen::Vector2d(outlier_dist(rng), outlier_dist(rng));
-            data.y[i] = Eigen::Vector2d(outlier_dist(rng), outlier_dist(rng));
+            // Braces draw left to right; the order of function arguments is unspecified.
+            data.x[i] = Eigen::Vector2d{outlier_dist(rng), outlier_dist(rng)};
+            data.y[i] = Eigen::Vector2d{outlier_dist(rng), outlier_dist(rng)};
         }
         return data;
     }

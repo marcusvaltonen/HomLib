@@ -81,8 +81,9 @@ void MakeTwoSided(std::mt19937 &rng, std::vector<Eigen::Vector2d> &x, std::vecto
     x.clear();
     y.clear();
     for (int i = 0; i < 6; i++) {
-        const Eigen::Vector2d a(u(rng), u(rng));
-        x.push_back(distort(a, k1) + Eigen::Vector2d(g(rng), g(rng)));
+        // Braces draw left to right; the order of function arguments is unspecified.
+        const Eigen::Vector2d a{u(rng), u(rng)};
+        x.push_back(distort(a, k1) + Eigen::Vector2d{g(rng), g(rng)});
         y.push_back(distort((H * a.homogeneous()).hnormalized(), k2));
     }
 }
