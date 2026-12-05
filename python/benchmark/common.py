@@ -1,8 +1,9 @@
 """What the benchmarks share: the robust estimators, the description of a run (its command and its
 environment), the check of the settings of two runs, the mapping of points with an estimated
-model, the ABCs for feature matchers, and the match result types."""
+model, the Benchmark base class, the ABCs for feature matchers, and the match result types."""
 
 import datetime
+import json
 import os
 import platform
 import shlex
@@ -171,6 +172,102 @@ class FeatureUpgrader(ABC):
     @abstractmethod
     def upgrade(self, result, **kwargs):
         ...
+
+
+# ---------------------------------------------------------------------------
+# Benchmark base class
+# ---------------------------------------------------------------------------
+
+@dataclass
+class BenchmarkResults:
+    """Base for typed benchmark results.
+
+    Subclasses add a named field for their results and override the *data*
+    property to return it (used by *save_results* for serialisation)."""
+    settings: dict[str, object] | None = None
+    run: dict[str, object] | None = None
+
+    @property
+    def data(self) -> dict:
+        raise NotImplementedError
+
+
+def _to_json(data):
+    """Walk nested structures, converting NamedTuples to dicts for JSON."""
+    if hasattr(data, '_asdict'):
+        return {k: _to_json(v) for k, v in data._asdict().items()}
+    if isinstance(data, dict):
+        return {k: _to_json(v) for k, v in data.items()}
+    if isinstance(data, (list, tuple)):
+        return [_to_json(v) for v in data]
+    return data
+
+
+class Benchmark(ABC):
+    """Base for benchmark scripts: save/load results, compare runs.
+
+    Each benchmark subclass owns its argument parsing and run loop.  The base
+    class provides the infrastructure that every benchmark repeats: serialising
+    results to JSON with run metadata, loading them back, and the preamble of
+    every ``--compare`` command (load both files, print the commands and warn
+    about differing settings).
+
+    Subclasses must set ``description`` (used by argparse) and implement
+    ``compare`` and ``load_results``."""
+
+    @property
+    @abstractmethod
+    def description(self):
+        """One-line description for ``argparse.ArgumentParser``."""
+
+    @abstractmethod
+    def compare(self, path_a, path_b):
+        """Compare two saved runs and print the differences."""
+
+    def save_results(self, path, results, *, key="results", **json_kwargs):
+        """Save *results* to a JSON file with ``kind``, ``run_info()`` and runs as dicts."""
+        with open(path, "w") as f:
+            json.dump({"kind": type(results).__name__, "run": run_info(),
+                       "settings": results.settings, key: _to_json(results.data)}, f, **json_kwargs)
+
+    @abstractmethod
+    def load_results(self, path):
+        """Load a saved results file into the benchmark's ``BenchmarkResults`` subclass."""
+        ...
+
+    def compare_preamble(self, path_a, path_b):
+        """Load two saved files, print run info and settings differences.
+
+        Returns ``(BenchmarkResults, BenchmarkResults)``."""
+        a, b = self.load_results(path_a), self.load_results(path_b)
+        print_runs(a.run, b.run)
+        warn_settings(a.settings, b.settings)
+        return a, b
+
+
+# ---------------------------------------------------------------------------
+# Statistics
+# ---------------------------------------------------------------------------
+
+def standard_error(d):
+    """The standard error of the mean of *d*: ``nan`` with fewer than 2 values."""
+    return d.std(ddof=1) / np.sqrt(len(d)) if len(d) > 1 else np.nan
+
+
+def corner_error(pose, width, height, H_gt):
+    """The mean distance between the image corners mapped by *pose* and by the ground-truth
+    homography *H_gt*, in pixels; infinite if *pose* doesn't map every corner.
+
+    The points are centered on the image center, ((w - 1) / 2, (h - 1) / 2) with OpenCV's pixel
+    centers at integer coordinates: the outer corners of the image are at (±w/2, ±h/2)."""
+    w, h = width / 2, height / 2
+    corners = np.array([[-w, w, w, -w], [-h, -h, h, h]])
+    g = H_gt @ np.vstack([corners, np.ones(4)])
+    mapped, ok = map_points(pose, corners)
+    if not ok.all():
+        return np.inf
+    err = np.mean(np.linalg.norm(mapped - g[:2] / g[2], axis=0))
+    return err if np.isfinite(err) else np.inf
 
 
 # The robust estimators: their names in HomLib, and the names of their inlier threshold and of their
