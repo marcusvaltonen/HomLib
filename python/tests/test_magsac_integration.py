@@ -123,6 +123,17 @@ class MAGSACIntegrationTestCase(unittest.TestCase):
         self.assertLess(np.linalg.norm(H_pp - H_gt), 0.1)
         self.assertLess(np.linalg.norm(H_orig - H_gt), 0.5)
 
+    def test_original_no_point_within_sigma_max(self):
+        # The five-point fit of KukelovaCVPR2015TwoSidedEqual doesn't pass through its sample, so
+        # with sigma_max far below the noise no point is ever closer to a model than sigma_max:
+        # the original MAGSAC's sigma-consensus must reject every model (it read the last residual
+        # of the empty list, before the buffer, and crashed when that memory wasn't mapped)
+        solver = homlib.KukelovaCVPR2015TwoSidedEqual()
+        est = homlib.MAGSAC(solver, sigma_max=1e-9, use_magsac_plus_plus=False, seed=1,
+                            max_iterations=100, min_iterations=100)
+        stats = est.estimate(self.x, self.y)[1]
+        self.assertEqual(stats.inliers, [])
+
     def test_same_seed_same_results(self):
         # Fewer iterations than needed, so that the result depends on the samples
         solver = homlib.Wadenback3DV2026OneSided()

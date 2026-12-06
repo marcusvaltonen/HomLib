@@ -260,6 +260,17 @@ if(HOMLIB_USE_MAGSAC)
         "round(precision_of_stored_incomplete_gammas * squared_residual / squared_sigma_max_2) /* (HomLib) */"
         "stored_gamma_number" "stored_incomplete_gamma_number"
         "stored_gamma_values[x]" "stored_complete_gamma_values[x] /* (HomLib) */")
+    # The original MAGSAC (sigmaConsensus) reads all_residuals.back() even when no point is closer
+    # to the model than sigma_max, so that the vector is empty: it reads 16 bytes before the vector's
+    # buffer, which crashes when that memory isn't mapped. The copy rejects the model then, as
+    # danini/magsac#53 does. Not through homlib_fix_magsac: its texts can't have semicolons.
+    set(_from "\tstd::sort(all_residuals.begin(), all_residuals.end(), comparator);\n")
+    string(FIND "${_magsac_fixed}" "${_from}" _at)
+    if(_at EQUAL -1 OR _magsac_fixed MATCHES "if \\(all_residuals\\.empty\\(\\)\\)")
+        message(STATUS "MAGSAC: magsac.h no longer reads the last residual of an empty list, skipping that fix")
+    else()
+        string(REPLACE "${_from}" "${_from}\n\t// (HomLib) No point is closer to the model than the maximum threshold.\n\tif (all_residuals.empty())\n\t\treturn false;\n" _magsac_fixed "${_magsac_fixed}")
+    endif()
     # MAGSAC++'s gamma tables (GC-RANSAC's gamma_values.cpp) are those of 4 degrees of freedom, and
     # HomLib's residual has 2 (HomLibMAGSACEstimator): the copy reads HomLib's tables of 2
     # (magsac_gamma_values.h). The estimator's constants assume them, so this fix is required.
