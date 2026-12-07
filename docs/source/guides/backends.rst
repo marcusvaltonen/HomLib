@@ -155,7 +155,8 @@ Requires building with ``-DHOMLIB_USE_GCRANSAC=ON``. Check availability:
      - Weight for graph-cut spatial coherence (0–1)
    * - ``cell_number``
      - 4
-     - Grid cells per dimension for neighbourhood graph
+     - Number of grid cells along each point coordinate, over the points'
+       range; points in the same cell are neighbors in the graph cut
    * - ``do_local_optimization``
      - ``True``
      - Enable GC-RANSAC local optimisation
