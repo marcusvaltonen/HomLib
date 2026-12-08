@@ -67,9 +67,10 @@ LOMSAC
 
 LOMSAC uses a squared inlier threshold and MSAC scoring. After finding a good
 model, it refines via iterative least-squares on the inlier set (LO-RANSAC).
-It stops once it has drawn an all-inlier sample of the best model with the
-probability ``success_probability``, computed with the exact probability that a
-sample drawn without replacement is all inliers :cite:`Schonberger2025`.
+It stops when the probability that at least one of its samples was all inliers
+of the best model reaches ``success_probability``, computed with the exact
+probability that a sample drawn without replacement is all inliers
+:cite:`Schonberger2025`.
 
 .. code-block:: python
 
