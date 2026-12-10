@@ -295,32 +295,71 @@ if(HOMLIB_USE_MAGSAC)
     set(MAGSAC_INCLUDE_DIR ${_magsac_fixed_dir} ${MAGSAC_INCLUDE_DIR})
 endif()
 
-# RansacLib's headers (LO-MSAC, in the tests, examples and Python bindings). NumRequiredIterations
-# (utils.h, twice) converts the required number of iterations to uint32_t before comparing it with
-# max_iterations: above 2^32 the conversion is undefined, and on x86-64 it wraps, so LO-MSAC can
-# stop early (tsattler/RansacLib#24). The fixed copy, in a directory searched before the original
-# one, compares first (unless utils.h no longer has the conversion).
+# Fixed copies of RansacLib's headers (LO-MSAC, in the tests, examples and Python bindings), in a
+# directory searched before the original one. When a header no longer has what its fix replaces
+# (fixed upstream), the original is used and CMake says so.
 set(_ransaclib_dir ${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/RansacLib)
 set(_ransaclib_fixed_dir ${CMAKE_CURRENT_BINARY_DIR}/ransaclib_fixed)
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${_ransaclib_dir}/RansacLib/utils.h)
+set(_ransaclib_fixed_any FALSE)
+# homlib_write_ransaclib_header(<header> <original> <fixed> <what the original does>)
+function(homlib_write_ransaclib_header name original fixed why)
+    if(fixed STREQUAL original)
+        file(REMOVE ${_ransaclib_fixed_dir}/RansacLib/${name} ${_ransaclib_fixed_dir}/RansacLib/${name}.in)
+        message(STATUS "RansacLib: ${name} no longer ${why}, using it as is "
+            "(the workaround in ${CMAKE_CURRENT_LIST_FILE} is no longer needed)")
+    else()
+        # configure_file only writes the header when its content changes, so that a new configure
+        # doesn't recompile the files that include it.
+        file(WRITE ${_ransaclib_fixed_dir}/RansacLib/${name}.in "${fixed}")
+        configure_file(${_ransaclib_fixed_dir}/RansacLib/${name}.in ${_ransaclib_fixed_dir}/RansacLib/${name} COPYONLY)
+        message(STATUS "RansacLib: using a fixed copy of ${name} in ${_ransaclib_fixed_dir}")
+        set(_ransaclib_fixed_any TRUE PARENT_SCOPE)
+    endif()
+endfunction()
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+    ${_ransaclib_dir}/RansacLib/utils.h ${_ransaclib_dir}/RansacLib/ransac.h)
+# NumRequiredIterations (utils.h, twice) converts the required number of iterations to uint32_t
+# before comparing it with max_iterations: above 2^32 the conversion is undefined, and on x86-64 it
+# wraps, so LO-MSAC can stop early (tsattler/RansacLib#24). The copy compares first.
 file(READ ${_ransaclib_dir}/RansacLib/utils.h _ransaclib_utils)
 # A regular expression rather than the exact text, to also match CRLF line endings
 string(REGEX REPLACE
     "uint32_t num_req_iterations =[ \t\r\n]+std::min\\(static_cast<uint32_t>\\(num_iters\\), max_iterations\\);"
     "// Compare in double before converting: num_iters can exceed UINT32_MAX, and\n  // converting it first is undefined (it wraps on x86-64). Not std::min, which\n  // would return a NaN num_iters; this gives max_iterations for NaN and inf.\n  uint32_t num_req_iterations =\n      num_iters < max_iterations ? static_cast<uint32_t>(num_iters) : max_iterations;"
     _ransaclib_utils_fixed "${_ransaclib_utils}")
-if(_ransaclib_utils_fixed STREQUAL _ransaclib_utils)
-    file(REMOVE_RECURSE ${_ransaclib_fixed_dir})
-    message(STATUS "RansacLib: utils.h no longer converts the iteration count before clamping it, "
-        "using it as is (the workaround in ${CMAKE_CURRENT_LIST_FILE} is no longer needed)")
-    set(RANSACLIB_INCLUDE_DIR ${_ransaclib_dir})
+homlib_write_ransaclib_header(utils.h "${_ransaclib_utils}" "${_ransaclib_utils_fixed}"
+    "converts the iteration count before clamping it")
+# LO-MSAC (ransac.h, twice) passes NumRequiredIterations the inlier ratio I / N, which it raises to
+# the sample size m: (I / N)^m is the probability that a sample is all inliers if its m data are
+# drawn with replacement. They are drawn without replacement, and the probability is smaller,
+# prod_{i < m} (I - i) / (N - i): with few inliers, LO-MSAC stops too early (Schönberger, Larsson
+# and Pollefeys, "Fixing the RANSAC Stopping Criterion", 2025). The copy passes I and N to
+# HomLib::num_required_iterations (HomLib/robust/ransac_stopping.h), which uses the exact
+# probability. (Hybrid RANSAC, hybrid_ransac.h, has the same approximation; HomLib doesn't use it.)
+file(READ ${_ransaclib_dir}/RansacLib/ransac.h _ransaclib_ransac)
+set(_ransaclib_call "utils::NumRequiredIterations\\([ \t\r\n]*stats\\.inlier_ratio,")
+string(REGEX MATCHALL "${_ransaclib_call}" _ransaclib_calls "${_ransaclib_ransac}")
+list(LENGTH _ransaclib_calls _ransaclib_call_count)
+if(_ransaclib_call_count EQUAL 0)
+    set(_ransaclib_ransac_fixed "${_ransaclib_ransac}")
+elseif(_ransaclib_call_count EQUAL 2)
+    string(REGEX REPLACE "${_ransaclib_call}"
+        "HomLib::num_required_iterations(  // (HomLib: the exact probability)\n            stats.best_num_inliers, kNumData,"
+        _ransaclib_ransac_fixed "${_ransaclib_ransac}")
+    string(REPLACE "#include <RansacLib/utils.h>"
+        "#include <RansacLib/utils.h>\n#include \"ransac_stopping.h\"  // (HomLib)"
+        _ransaclib_ransac_fixed "${_ransaclib_ransac_fixed}")
 else()
-    # configure_file only writes utils.h when its content changes, so that a new configure
-    # doesn't recompile the files that include it.
-    file(WRITE ${_ransaclib_fixed_dir}/RansacLib/utils.h.in "${_ransaclib_utils_fixed}")
-    configure_file(${_ransaclib_fixed_dir}/RansacLib/utils.h.in ${_ransaclib_fixed_dir}/RansacLib/utils.h COPYONLY)
-    message(STATUS "RansacLib: using a fixed copy of utils.h in ${_ransaclib_fixed_dir}")
+    message(FATAL_ERROR "RansacLib: ransac.h now computes the iteration count from the inlier ratio "
+        "${_ransaclib_call_count} times, the fix in ${CMAKE_CURRENT_LIST_FILE} expects 2")
+endif()
+homlib_write_ransaclib_header(ransac.h "${_ransaclib_ransac}" "${_ransaclib_ransac_fixed}"
+    "computes the iteration count from the inlier ratio")
+if(_ransaclib_fixed_any)
     set(RANSACLIB_INCLUDE_DIR ${_ransaclib_fixed_dir} ${_ransaclib_dir})
+else()
+    file(REMOVE_RECURSE ${_ransaclib_fixed_dir})
+    set(RANSACLIB_INCLUDE_DIR ${_ransaclib_dir})
 endif()
 
 
