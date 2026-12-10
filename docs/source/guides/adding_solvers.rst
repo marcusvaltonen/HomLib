@@ -107,6 +107,13 @@ Adding a minimal solver
 
 5. **Add tests** in ``python/tests/`` and/or ``tests/``.
 
+   In C++ tests and examples, draw the numbers of one object in a braced list,
+   ``Eigen::Vector2d{g(rng), g(rng)}``, not in the arguments of a function call,
+   ``Eigen::Vector2d(g(rng), g(rng))``: C++ doesn't specify the order in which
+   function arguments are evaluated, so compilers would build different scenes
+   from the same seed. ``python tests/check_draw_order.py``, run by CI, finds
+   such calls.
+
 
 Adding a non-minimal solver
 ----------------------------
