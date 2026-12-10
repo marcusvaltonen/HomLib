@@ -52,7 +52,6 @@ static FullInstance generate_full(unsigned int seed, int n_pts) {
     std::normal_distribution<double> dir(0.0, 1.0);
 
     for (int att = 0; att < 100; ++att) {
-        // Braces draw left to right; the order of function arguments is unspecified.
         Eigen::Vector3d t{dir(rng), dir(rng), dir(rng)}; t.normalize();
         Eigen::Quaterniond q{dir(rng), dir(rng), dir(rng), dir(rng)}; q.normalize();
         Eigen::Matrix3d R = q.toRotationMatrix();
