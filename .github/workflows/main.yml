@@ -288,7 +288,10 @@ jobs:
       - name: Run flake8
         run: |
           python -m pip install flake8
-          flake8 --max-line-length=120 python/src/ python/tests/ python/example/
+          flake8 --max-line-length=120 python/src/ python/tests/ python/example/ tests/check_draw_order.py
+
+      - name: Check the order of random draws in the C++ tests
+        run: python tests/check_draw_order.py
 
   build_wheels:
     name: Build wheels for ${{ matrix.config.name }}
