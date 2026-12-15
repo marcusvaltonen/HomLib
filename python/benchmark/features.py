@@ -93,29 +93,54 @@ class SIFT(FeatureMatcher):
         return dict(keypoints=kps, descriptors=descs)
 
     def _extract_lightglue(self, path):
-        from lightglue.utils import load_image
+        """LightGlue's SIFT features, and the sizes of the resized image over those of the original
+        image, (sx, sy): the extractor gives the keypoints in the original image, but their angles
+        and scales in the resized one"""
+        from lightglue.utils import ImagePreprocessor, load_image
         options = dict(resize=self._resize, side="short") if self._resize else dict(resize=None)
-        return self._extractor.extract(load_image(str(path)).to(self._device), **options)
+        image = load_image(str(path)).to(self._device)
+        scale = ImagePreprocessor(**{**self._extractor.preprocess_conf, **options})(image[None])[1]
+        return dict(features=self._extractor.extract(image, **options), scale=scale.cpu().numpy())
+
+    @staticmethod
+    def _lightglue_frames(features, scale, indices):
+        """The angles (radians, as OpenCV's, in the original image) and the scales of the keypoints
+        of LightGlue's SIFT. A gradient direction (cos, sin) of the resized image is (sx cos, sy sin)
+        in the original image (the resize maps gradients with diag(sx, sy)^-1), and a length is
+        divided by sqrt(sx sy). The image keeps its aspect ratio up to the rounding of its sizes, so
+        the angles barely change."""
+        sx, sy = scale
+        ori = features["oris"][indices].cpu().numpy().astype(float)
+        return (np.arctan2(sy * np.sin(ori), sx * np.cos(ori)),
+                features["scales"][indices].cpu().numpy().astype(float) / np.sqrt(sx * sy))
 
     def _match_features(self, f1, f2):
+        if self._matcher_name == "lightglue":
+            return self._match_lightglue(f1, f2)
         idx1, idx2, scores = self._matcher.match(f1, f2)
-        if self._matcher_name == "bfmatcher":
-            k1, k2 = f1["keypoints"], f2["keypoints"]
-            return ScaleOrientationMatchResult(
-                points1=np.array([k1[i].pt for i in idx1]).reshape(-1, 2),
-                points2=np.array([k2[i].pt for i in idx2]).reshape(-1, 2),
-                scores=scores,
-                angles1=np.deg2rad(np.array([k1[i].angle for i in idx1])),
-                angles2=np.deg2rad(np.array([k2[i].angle for i in idx2])),
-                scales1=np.array([k1[i].size for i in idx1]),
-                scales2=np.array([k2[i].size for i in idx2]),
-            )
-        from lightglue.utils import rbd
-        f1, f2 = rbd(f1), rbd(f2)
-        return PointMatchResult(
-            points1=f1["keypoints"][idx1].cpu().numpy().astype(float),
-            points2=f2["keypoints"][idx2].cpu().numpy().astype(float),
+        k1, k2 = f1["keypoints"], f2["keypoints"]
+        return ScaleOrientationMatchResult(
+            points1=np.array([k1[i].pt for i in idx1]).reshape(-1, 2),
+            points2=np.array([k2[i].pt for i in idx2]).reshape(-1, 2),
             scores=scores,
+            angles1=np.deg2rad(np.array([k1[i].angle for i in idx1])),
+            angles2=np.deg2rad(np.array([k2[i].angle for i in idx2])),
+            scales1=np.array([k1[i].size for i in idx1]),
+            scales2=np.array([k2[i].size for i in idx2]),
+        )
+
+    def _match_lightglue(self, f1, f2):
+        from lightglue.utils import rbd
+        idx1, idx2, scores = self._matcher.match(f1["features"], f2["features"])
+        k1, k2 = rbd(f1["features"]), rbd(f2["features"])
+        angles1, scales1 = self._lightglue_frames(k1, f1["scale"], idx1)
+        angles2, scales2 = self._lightglue_frames(k2, f2["scale"], idx2)
+        return ScaleOrientationMatchResult(
+            points1=k1["keypoints"][idx1].cpu().numpy().astype(float).reshape(-1, 2),
+            points2=k2["keypoints"][idx2].cpu().numpy().astype(float).reshape(-1, 2),
+            scores=scores,
+            angles1=angles1, angles2=angles2,
+            scales1=scales1, scales2=scales2,
         )
 
 

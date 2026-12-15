@@ -31,7 +31,9 @@ class PointMatchResult:
 
 @dataclass(kw_only=True)
 class OrientationMatchResult(PointMatchResult):
-    """Point matches with per-keypoint orientation (radians)."""
+    """Point matches with per-keypoint orientation (radians). SIFT's angles are gradient directions:
+    convert them with homlib.sift_angle_to_tangent before the orientation solvers; the axes of
+    affine frames are tangents already."""
     angles1: np.ndarray
     angles2: np.ndarray
 
@@ -208,6 +210,78 @@ def make_estimator(backend, solver, threshold, iterations, seed,
     if non_minimal_solver is not None:
         options["non_minimal_solver"] = non_minimal_solver
     return getattr(homlib, cls)(solver, **options)
+
+
+# The columns of a match in the matches files of HEB (corr_* in its .h5 files), which the HPatches and
+# Grossmünster files follow (":corr"): the points in pixels (x1, y1, x2, y2), the SIFT angles of the
+# two keypoints in degrees (OpenCV's KeyPoint.angle: the direction of the image gradient, in the
+# pixel coordinates, y down), their scales (OpenCV's KeyPoint.size, twice the Gaussian scale sigma),
+# the SNN ratio of the match (Lowe's ratio; lower is better), and whether it is an inlier of the
+# ground truth (1.0 or 0.0). Angles and scales are NaN for features without them. The inlier column
+# of the HPatches and Grossmünster files follows HEB's labels: see LABEL_THRESHOLD.
+CORR_COLUMNS = ("x1", "y1", "x2", "y2", "angle1", "angle2", "scale1", "scale2", "snn", "inlier")
+
+# The inlier labels of the HPatches and Grossmünster matches files: 1.0 for a match within
+# LABEL_THRESHOLD pixels of the ground truth (the distance, in image 2, between the match and its
+# point of image 1 mapped by the ground-truth homography), 0.0 otherwise, as HEB labels its matches:
+# HEB's labeled inliers are all within 5 px of its ground truth (measured on 600 of its test pairs).
+# HEB also leaves out a few matches within 5 px (1.7% of its unlabeled ones), presumably those off
+# the plane of the homography, which the ground truth alone doesn't tell. The benchmarks don't read
+# these labels: the HPatches benchmark computes its true inliers from the ground truth at its
+# threshold, the Grossmünster benchmark counts the inliers that the estimator finds, and only HEB's
+# benchmark uses HEB's own labels.
+LABEL_THRESHOLD = 5.0
+
+
+def inlier_labels(errors):
+    """The inlier column (CORR_COLUMNS) of matches with these transfer errors to the ground truth, in
+    pixels: 1.0 below LABEL_THRESHOLD, 0.0 otherwise, also for NaN errors (a point that the ground
+    truth maps to infinity)."""
+    return (np.asarray(errors) < LABEL_THRESHOLD).astype(float)
+
+
+def match_corr(result, errors, sift):
+    """The matches of a PointMatchResult in HEB's layout (Nx10, CORR_COLUMNS), with the inlier labels
+    of these transfer errors (inlier_labels). sift: whether the result is features.SIFT's, whose
+    angles (radians, OpenCV's KeyPoint.angle) and scales (KeyPoint.size) are those of CORR_COLUMNS;
+    the angles and scales of the other features are NaN."""
+    p1 = np.asarray(result.points1, dtype=float).reshape(-1, 2)
+    p2 = np.asarray(result.points2, dtype=float).reshape(-1, 2)
+    n = len(p1)
+    angles, scales = np.full((n, 2), np.nan), np.full((n, 2), np.nan)
+    if sift:
+        angles = np.degrees(np.column_stack([result.angles1, result.angles2]).astype(float)).reshape(-1, 2) % 360
+        scales = np.column_stack([result.scales1, result.scales2]).astype(float).reshape(-1, 2)
+    snn = 1 - np.asarray(result.scores, dtype=float).reshape(n, 1)   # the scores are 1 - SNN ratio for SIFT
+    return np.hstack([p1, p2, angles, scales, snn, inlier_labels(errors).reshape(n, 1)])
+
+
+def corr_orientations(corr):
+    """(ori, scale) of matches in HEB's layout (Nx10, CORR_COLUMNS), as the estimators take them:
+    2xN orientations, the tangent directions in radians (the SIFT angles turned by 90 degrees,
+    homlib.sift_angle_to_tangent), and 2xN scales (KeyPoint.size); row 0 for image 1, row 1 for
+    image 2. (None, None) if the matches have no angle (NaN)."""
+    if len(corr) and np.isnan(corr[:, 4:8]).all():
+        return None, None
+    return homlib.sift_angle_to_tangent(np.radians(corr[:, 4:6].T)), np.ascontiguousarray(corr[:, 6:8].T)
+
+
+def feature_fields(solver_id):
+    """The fields of the matches, besides the points, that a solver needs, as the keyword arguments
+    of the estimators' estimate(): () for the point solvers, ("ori",) for the orientation solvers,
+    ("ori", "scale") for the SIFT solvers (scale and orientation); None for the affine solvers,
+    whose affinities the matches files don't have."""
+    return {homlib.FeatureType.Points: (), homlib.FeatureType.Orientation: ("ori",),
+            homlib.FeatureType.ScaleAndOrientation: ("ori", "scale")}.get(homlib.Solver(solver_id).feature_type)
+
+
+def missing_fields(solver_id, pairs):
+    """The fields that a solver needs (feature_fields) and that some pair of pairs (dicts) lacks, as
+    a list; ["affinities"] for the affine solvers (a guard: the benchmarks don't offer them)"""
+    fields = feature_fields(solver_id)
+    if fields is None:
+        return ["affinities"]
+    return [name for name in fields if any(p.get(name) is None for p in pairs.values())]
 
 
 def inlier_indices(stats):

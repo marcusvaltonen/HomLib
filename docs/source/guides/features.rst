@@ -39,7 +39,7 @@ Overview
      - 1 solver
    * - :attr:`~homlib.FeatureType.Orientation`
      - ``x``, ``y`` (2×N) + ``ori`` (2×N)
-     - SIFT, ORB (with angle)
+     - SIFT, AffNet, ALoMa
      - 3
      - 2 solvers
 
@@ -162,10 +162,14 @@ correspondences** for a minimal sample :cite:`BarathKukelova2019`.
 **Data format:**
 
 - ``x``, ``y`` — shape ``(2, N)``, same as point features.
-- ``ori`` — shape ``(2, N)``, the keypoint angles in radians.  Column ``i``
-  is ``[θ₁ᵢ, θ₂ᵢ]``, the angles in image 1 and image 2.
+- ``ori`` — shape ``(2, N)``, the keypoint orientations in radians, as
+  tangent directions (see :ref:`the orientation convention
+  <orientation_convention>`).  Column ``i`` is ``[θ₁ᵢ, θ₂ᵢ]``, the
+  orientations in image 1 and image 2.
 - ``scale`` — shape ``(2, N)``, the keypoint scales.  Column ``i``
-  is ``[s₁ᵢ, s₂ᵢ]``, the scales in image 1 and image 2.
+  is ``[s₁ᵢ, s₂ᵢ]``, the scales in image 1 and image 2.  The solver uses
+  their ratio, so sigma and OpenCV's ``KeyPoint.size`` (twice sigma) both
+  work.
 
 **Usage:**
 
@@ -174,9 +178,9 @@ correspondences** for a minimal sample :cite:`BarathKukelova2019`.
    import numpy as np
    import homlib
 
-   # angles1, angles2: shape (N,), keypoint angles in degrees
-   # scales1, scales2: shape (N,), keypoint scales (sigma)
-   ori = np.radians(np.vstack([angles1, angles2]))  # shape (2, N)
+   # angles1, angles2: shape (N,), SIFT keypoint angles in degrees
+   # (OpenCV's KeyPoint.angle); scales1, scales2: shape (N,), keypoint scales
+   ori = homlib.sift_angle_to_tangent(np.radians(np.vstack([angles1, angles2])))  # shape (2, N)
    scale = np.vstack([scales1, scales2])  # shape (2, N)
 
    solver = homlib.BarathICCV2019SIFT()
@@ -195,28 +199,48 @@ correspondences** for a minimal sample :cite:`BarathKukelova2019`.
 Orientation-covariant features
 -------------------------------
 
-Many keypoint detectors (SIFT, ORB, etc.) assign a dominant orientation
-angle to each keypoint.  Orientation-covariant solvers exploit this
+Many keypoint detectors (SIFT, AffNet, ALoMa, etc.) assign a dominant
+orientation to each keypoint.  Orientation-covariant solvers exploit this
 additional information, needing **3 correspondences** instead of 5.
 
 **Data format:**
 
 - ``x``, ``y`` — shape ``(2, N)``, same as point features.
-- ``ori`` — shape ``(2, N)``, the keypoint angles in radians.  Column ``i``
-  is ``[θ₁ᵢ, θ₂ᵢ]``, where ``θ₁ᵢ`` and ``θ₂ᵢ`` are the angles of the
-  keypoints of match ``i`` in image 1 and image 2 respectively (the solvers
-  take their sines and cosines).
+- ``ori`` — shape ``(2, N)``, the keypoint orientations in radians, as
+  tangent directions (below).  Column ``i`` is ``[θ₁ᵢ, θ₂ᵢ]``, where
+  ``θ₁ᵢ`` and ``θ₂ᵢ`` are the orientations of the keypoints of match ``i``
+  in image 1 and image 2 respectively (the solvers take their sines and
+  cosines, so the angles needn't be wrapped).
 
-**Converting from SIFT/ORB angles:**
+.. _orientation_convention:
+
+**The orientation convention:** the solvers take *tangent directions*: a
+direction ``d₁`` in image 1 that the homography's Jacobian ``A`` at the
+point maps to the direction ``d₂`` in image 2 (``A d₁`` parallel to ``d₂``),
+in the coordinates of the points.  The axis of an affine frame is one, as
+given by AffNet or ALoMa.  The angle of SIFT (OpenCV's ``KeyPoint.angle``,
+VLFeat, COLMAP) or SURF is instead the direction of the dominant image
+gradient, which ``A⁻ᵀ`` maps; turning it by 90° gives the tangent:
+:func:`homlib.sift_angle_to_tangent` adds π/2 and wraps the angle to
+[0, 2π).  The two agree when ``A`` is a rotation and a scale, but not under
+foreshortening: on the true inliers of the HPatches viewpoint pairs, SIFT's
+angles turned to tangents fit the ground truth within 2.1° (median), and
+unturned within 4.8° (see `HomLib#122
+<https://github.com/marcusvaltonen/HomLib/issues/122>`__).  The solvers
+ignore the sign of the direction, so +90° and −90° work alike.  The
+benchmarks' matches files store SIFT's angles as the extractor gives them,
+as HEB does, and their loaders convert them with this function.
+
+**Converting from SIFT angles:**
 
 .. code-block:: python
 
    import numpy as np
    import homlib
 
-   # angles1, angles2: shape (N,), the keypoints' angles in degrees, as
-   # OpenCV's KeyPoint.angle
-   ori = np.radians(np.vstack([angles1, angles2]))  # shape (2, N)
+   # angles1, angles2: shape (N,), the SIFT keypoints' angles in degrees, as
+   # OpenCV's KeyPoint.angle (gradient directions)
+   ori = homlib.sift_angle_to_tangent(np.radians(np.vstack([angles1, angles2])))  # shape (2, N)
 
    solver = homlib.ValtonenOrnhagICPR2026OrientationOneSided()
    poses = solver.estimate(x, y, ori=ori)

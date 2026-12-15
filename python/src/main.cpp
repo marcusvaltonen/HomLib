@@ -512,7 +512,7 @@ PYBIND11_MODULE(_core, m) {
         .def_readwrite("x1", &HomLib::ProblemInstance::x1, "First set of 2D points.")
         .def_readwrite("x2", &HomLib::ProblemInstance::x2, "Second set of 2D points.")
         .def_readwrite("A", &HomLib::ProblemInstance::A, "Local affine transformations (2x2).")
-        .def_readwrite("ori", &HomLib::ProblemInstance::ori, "Keypoint angles in radians (in the first image, in the second).")
+        .def_readwrite("ori", &HomLib::ProblemInstance::ori, "Keypoint orientations in radians, the tangent directions (in the first image, in the second).")
         .def_readwrite("scale", &HomLib::ProblemInstance::scale, "Scale vectors (2D).")
         .def("hom_error", &HomLib::ProblemInstance::hom_error,
             R"pbdoc(
@@ -761,8 +761,10 @@ PYBIND11_MODULE(_core, m) {
             y : numpy.ndarray
                 2xN array of points in the second image.
             ori : numpy.ndarray
-                2xN array of keypoint angles in radians: row 0 in the first
-                image, row 1 in the second.
+                2xN array of keypoint orientations in radians, the tangent
+                directions (mapped by the homography's Jacobian): row 0 in
+                the first image, row 1 in the second. SIFT's angles are
+                gradient directions: see homlib.sift_angle_to_tangent.
 
             Returns
             -------
@@ -842,8 +844,10 @@ PYBIND11_MODULE(_core, m) {
             y : numpy.ndarray
                 2xN array of points in the second image.
             ori : numpy.ndarray
-                2xN array of keypoint angles in radians: row 0 in the first
-                image, row 1 in the second.
+                2xN array of keypoint orientations in radians, the tangent
+                directions (mapped by the homography's Jacobian): row 0 in
+                the first image, row 1 in the second. SIFT's angles are
+                gradient directions: see homlib.sift_angle_to_tangent.
             options : LORansacOptions
                 LOMSAC options.
 
