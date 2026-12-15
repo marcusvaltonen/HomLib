@@ -35,28 +35,54 @@ Running it
 The benchmark reads a matches file: the matches of the 580 pairs, a score per
 match, and the ground truth, so that every run compares the solvers on the
 same matches. The release
+`test-data-v2 <https://github.com/marcusvaltonen/HomLib/releases/tag/test-data-v2>`__
+of HomLib has the SIFT matches, and
 `test-data-v1 <https://github.com/marcusvaltonen/HomLib/releases/tag/test-data-v1>`__
-of HomLib has three of them, each with its SHA-256:
+the others, each with its SHA-256:
 
-- ``hpatches_sift.npz``: OpenCV SIFT, with the defaults of
-  ``hpatches_features.py`` (below);
-- ``hpatches_superpoint_lightglue.npz``: SuperPoint and LightGlue with the
-  setup of Wadenbäck et al. (below);
-- ``hpatches_loma.npz``: LoMa, 2048 keypoints.
+- ``hpatches_sift.npz`` (test-data-v2): OpenCV SIFT, with the defaults of
+  ``hpatches_features.py`` (below), with the angles and the scales of the
+  keypoints;
+- ``hpatches_superpoint_lightglue.npz`` (test-data-v1): SuperPoint and
+  LightGlue with the setup of Wadenbäck et al. (below);
+- ``hpatches_loma.npz`` (test-data-v1): LoMa, 2048 keypoints.
 
-The score of a match is higher for a better match: 1 minus the distance ratio
-of the ratio test for SIFT, and the match confidence for LightGlue and LoMa.
-The benchmark doesn't use them yet: they are for the ``scores`` argument of
-the robust estimators' ``estimate``, which the samplers guided by the quality
-of the matches use.
+The matches of a pair follow the layout of the matches of
+:doc:`HEB <heb>`: one row per match, with the points in pixels
+(``x1, y1, x2, y2``), the SIFT angles of the two keypoints in degrees, their
+scales, the SNN ratio, and an inlier label; HPatches' ground-truth homography
+(in pixels) and the sizes of the two images complete it. The angle is
+OpenCV's ``KeyPoint.angle``, in the coordinates of the points (x to the
+right, y down): the direction of the image gradient, as HEB's. The scale is
+OpenCV's ``KeyPoint.size`` (twice the keypoint's sigma), in pixels. The
+angles and scales are NaN for the features that have none (LightGlue's other
+features, LoMa). HPatches has no inlier labels of its own, so the file labels
+the matches as HEB does: 1.0 within 5 px of the ground truth, 0.0 otherwise
+(HEB's labeled inliers are all within 5 px of its ground truth). The
+benchmark doesn't read the labels: it computes the true inliers from the
+ground truth, at its threshold (3 px by default). The SNN column holds the
+distance ratio of SIFT's ratio test, or 1 minus the match confidence for
+LightGlue and LoMa: the score of a match is 1 minus it, higher for a better
+match. The benchmark doesn't use the scores
+yet: they are for the ``scores`` argument of the robust estimators'
+``estimate``, which the samplers guided by the quality of the matches use.
+
+When the matches have angles, the benchmark also runs the orientation and the
+SIFT solvers (``FeatureType.Orientation`` and ``ScaleAndOrientation``). These
+take tangent directions (see :ref:`the orientation convention
+<orientation_convention>`): the loader turns SIFT's angles by 90° with
+:func:`homlib.sift_angle_to_tangent`, as the HEB and Grossmünster benchmarks
+do. The files of ``test-data-v1``, including its ``hpatches_sift.npz``, have
+centered points and no angles; the loader still reads them, and runs the
+point solvers only.
 
 .. code-block:: bash
 
    mkdir -p data && cd data
-   for f in hpatches_sift hpatches_superpoint_lightglue hpatches_loma; do
-       curl -LO https://github.com/marcusvaltonen/HomLib/releases/download/test-data-v1/$f.npz
-       curl -LO https://github.com/marcusvaltonen/HomLib/releases/download/test-data-v1/$f.npz.sha256
-       shasum -a 256 -c $f.npz.sha256
+   for f in test-data-v2/hpatches_sift test-data-v1/hpatches_superpoint_lightglue test-data-v1/hpatches_loma; do
+       curl -LO https://github.com/marcusvaltonen/HomLib/releases/download/$f.npz
+       curl -LO https://github.com/marcusvaltonen/HomLib/releases/download/$f.npz.sha256
+       shasum -a 256 -c $(basename $f).npz.sha256
    done
    cd ..
 
@@ -188,3 +214,74 @@ them: on these undistorted images, the solvers without distortion are the most
 accurate, and the more distortion parameters a solver estimates, the lower its
 AUC. The two-sided solver loses most on the illumination pairs, whose
 homography is the identity, which any equal distortion parameters fit.
+
+The orientation and the SIFT solvers, with DLT for reference, on the same
+matches (``hpatches_sift.npz`` of test-data-v2, the default command above),
+on a MacBook Pro (M5 Pro); the times are left out, since the machine was
+busy:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 40 16 14 9 9
+
+   * - Solver
+     - Sequences
+     - Inliers found
+     - AUC@3
+     - AUC@5
+   * - :class:`~homlib.DLT`
+     - viewpoint
+     - 93.71%
+     - 42.34
+     - 54.62
+   * -
+     - illumination
+     - 96.10%
+     - 65.98
+     - 76.54
+   * - :class:`~homlib.BarathICCV2019Orientation`
+     - viewpoint
+     - 92.02%
+     - 42.23
+     - 54.23
+   * -
+     - illumination
+     - 95.25%
+     - 65.79
+     - 76.19
+   * - :class:`~homlib.BarathICCV2019SIFT`
+     - viewpoint
+     - 90.59%
+     - 41.71
+     - 53.41
+   * -
+     - illumination
+     - 95.60%
+     - 65.53
+     - 75.77
+   * - :class:`~homlib.ValtonenOrnhagICPR2026OrientationOneSided`
+     - viewpoint
+     - 91.93%
+     - 21.60
+     - 33.05
+   * -
+     - illumination
+     - 94.52%
+     - 61.09
+     - 72.44
+   * - :class:`~homlib.ValtonenOrnhagICPR2026OrientationOneSidedRight`
+     - viewpoint
+     - 91.76%
+     - 21.69
+     - 33.45
+   * -
+     - illumination
+     - 94.64%
+     - 61.58
+     - 72.92
+
+With 2 or 3 matches per sample instead of 4, these solvers find a little fewer
+of the true inliers than DLT (1 to 3 points), and are about as accurate as the
+point solvers that model the same distortion: Barath and Kukelova's two as DLT,
+the one-sided ones as :class:`~homlib.Wadenback3DV2026OneSided` (AUC@5 33.4 on
+the viewpoint pairs).

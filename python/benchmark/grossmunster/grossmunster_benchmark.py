@@ -1,6 +1,6 @@
 """
-Grossmünster Church benchmark of HomLib's two-sided solvers, on the matches and the ground truth of
-grossmunster_ground_truth.py: Table 3 of Wadenbäck et al. (3DV 2026).
+Grossmünster Church benchmark of HomLib's two-sided solvers (and of others with ``--solvers``), on the
+matches and the ground truth of grossmunster_ground_truth.py: Table 3 of Wadenbäck et al. (3DV 2026).
 
 The images have fisheye distortion, which the one-parameter division model only approximates, in
 both images of each pair: the paper evaluates the two-sided solvers only, those with independent
@@ -19,6 +19,11 @@ the script reports the means over the pairs and the seeds of:
 - the number of inliers found;
 - the time of a run of LOMSAC's estimate(), as the paper's times.
 ``--per_pair`` also prints the errors of each pair (median over the seeds).
+
+``--solvers`` runs other solvers than those of Table 3: the other point solvers, and with the matches
+files that have the orientations and the scales of the SIFT keypoints, the orientation and the SIFT
+solvers (``FeatureType.Orientation`` and ``ScaleAndOrientation``), which model no distortion or that
+of one image only.
 
 ``--pairs`` selects the pairs among those of the matches file (default: PAIRS in
 grossmunster_data.py, the paper's five known pairs and a guess of its sixth, (2519, 2520); the
@@ -54,7 +59,7 @@ from grossmunster_data import LOMSAC_SETTINGS, MIN_ITERATIONS, PAIRS, THRESHOLD,
 # common.py is in the parent directory (benchmark/)
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from common import (  # noqa: E402
-    BACKENDS, inlier_indices, make_estimator, print_runs, run_info, warn_settings)
+    BACKENDS, feature_fields, inlier_indices, make_estimator, missing_fields, print_runs, run_info, warn_settings)
 
 # Table 3 of the paper: the solvers, and their mean error and mean time (ms)
 TABLE3 = [("KukelovaCVPR2015TwoSided", "Kukelova et al. (5pt)", 0.039, 2657),
@@ -83,7 +88,7 @@ def homography_errors(H, H_est, K, center):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Grossmünster Church benchmark of HomLib's two-sided solvers")
+    parser = argparse.ArgumentParser(description="Grossmünster Church benchmark of HomLib's solvers")
     parser.add_argument("matches", nargs="?", help="The matches file (grossmunster_ground_truth.py)")
     parser.add_argument("--threshold", type=float, default=THRESHOLD,
                         help="Inlier threshold in pixels (default: %(default)s)")
@@ -94,7 +99,8 @@ def main():
     parser.add_argument("--seeds", type=int, default=10, help="Runs per pair (random seeds, for LOMSAC)")
     parser.add_argument("--pairs", nargs="+", default=None,
                         help="The pairs, as a-b (default: PAIRS of grossmunster_data.py)")
-    parser.add_argument("--solvers", nargs="+", choices=[s for s, *_ in TABLE3], default=None,
+    parser.add_argument("--solvers", nargs="+", default=None,
+                        choices=[s.name for s in homlib.solver_ids() if feature_fields(s) is not None],
                         help="SolverId names (default: the seven of Table 3)")
     parser.add_argument("--per_pair", action="store_true", help="Also print the errors of each pair")
     parser.add_argument("--output", type=str, default=None,
@@ -114,6 +120,12 @@ def main():
     if missing:
         parser.error(f"pairs not in {args.matches}: {', '.join(missing)} (it has {', '.join(sorted(pairs))})")
     names = args.solvers or [s for s, *_ in TABLE3]
+    selected = {k: pairs[k] for k in keys}
+    lacking = {name: missing for name in names
+               if (missing := missing_fields(homlib.SolverId.__members__[name], selected))}
+    if lacking:
+        parser.error("the matches lack what these solvers need: "
+                     + ", ".join(f"{name} ({', '.join(m)})" for name, m in lacking.items()))
     # The backends other than LOMSAC refine their final model by default
     extra = LOMSAC_SETTINGS if args.backend == "lomsac" else {}
     # The principal point, in COLMAP's convention (the origin at the top-left corner of the image)
@@ -121,15 +133,17 @@ def main():
     # results[solver][pair] = per seed: (error in pixels, error in calibrated coordinates, inliers, time)
     results = {name: {} for name in names}
     for name in names:
+        solver_id = homlib.SolverId.__members__[name]
         for key in keys:
             pair = pairs[key]
             x, y = np.ascontiguousarray(pair["x"]), np.ascontiguousarray(pair["y"])
+            inputs = {field: np.ascontiguousarray(pair[field]) for field in feature_fields(solver_id)}
             runs = []
             for seed in range(1, args.seeds + 1):
-                estimator = make_estimator(args.backend, homlib.Solver(homlib.SolverId.__members__[name]),
-                                           args.threshold, None, seed, min_iterations=args.min_iterations, **extra)
+                estimator = make_estimator(args.backend, homlib.Solver(solver_id), args.threshold, None, seed,
+                                           min_iterations=args.min_iterations, **extra)
                 t0 = time.perf_counter()
-                pose, stats = estimator.estimate(x, y)
+                pose, stats = estimator.estimate(x, y, **inputs)
                 elapsed = time.perf_counter() - t0
                 runs.append((*homography_errors(pair["H"], np.array(pose.homography), scene["K"], center),
                              len(inlier_indices(stats)), elapsed))
@@ -145,18 +159,18 @@ def main():
 def print_results(results, keys, pairs, per_pair):
     paper = {s: (label, err, t) for s, label, err, t in TABLE3}
     print(f"\n{len(keys)} pairs: " + ", ".join(f"{k} ({pairs[k]['x'].shape[1]} matches)" for k in keys))
-    print(f"{'Solver':<36s} {'Error':>7s} {'Error (cal.)':>12s} {'Inliers':>8s} {'Time (ms)':>10s}   "
+    print(f"{'Solver':<46s} {'Error':>7s} {'Error (cal.)':>12s} {'Inliers':>8s} {'Time (ms)':>10s}   "
           f"{'Paper: error':>12s} {'time (ms)':>9s}")
     for name, per in results.items():
         e, e_cal, n, t = (np.array([run[i] for k in keys for run in per[k]]) for i in range(4))
-        _, p_err, p_t = paper[name]
-        print(f"{name:<36s} {e.mean():7.3f} {e_cal.mean():12.3f} {n.mean():8.1f} {t.mean() * 1e3:10.1f}   "
-              f"{p_err:12.3f} {p_t:9d}")
+        # The solvers that aren't in Table 3 have no paper's values
+        p = f"{paper[name][1]:12.3f} {paper[name][2]:9d}" if name in paper else ""
+        print(f"{name:<46s} {e.mean():7.3f} {e_cal.mean():12.3f} {n.mean():8.1f} {t.mean() * 1e3:10.1f}   {p}")
     if per_pair:
         print("\nError per pair (median over the seeds), in pixel / calibrated coordinates")
-        print(f"{'Solver':<36s} " + " ".join(f"{k:>13s}" for k in keys))
+        print(f"{'Solver':<46s} " + " ".join(f"{k:>13s}" for k in keys))
         for name, per in results.items():
-            print(f"{name:<36s} " + " ".join(f"{np.median([r[0] for r in per[k]]):6.3f}/"
+            print(f"{name:<46s} " + " ".join(f"{np.median([r[0] for r in per[k]]):6.3f}/"
                                              f"{np.median([r[1] for r in per[k]]):6.3f}" for k in keys))
 
 
@@ -171,13 +185,13 @@ def compare(path_a, path_b):
     (a, b) = (r["results"] for r in runs)
     print_runs(runs[0].get("run"), runs[1].get("run"))
     warn_settings(runs[0].get("settings"), runs[1].get("settings"))
-    print(f"{'Solver':<36s} {'Error':>17s} {'Error (cal.)':>19s} {'Time':>7s}")
+    print(f"{'Solver':<46s} {'Error':>17s} {'Error (cal.)':>19s} {'Time':>7s}")
     for name in sorted(set(a) & set(b)):
         keys = [k for k in a[name] if k in b[name]]
         mean = lambda res, i: np.array([np.mean([run[i] for run in res[name][k]]) for k in keys])  # noqa: E731
         d, d_cal = mean(b, 0) - mean(a, 0), mean(b, 1) - mean(a, 1)
         ratio = mean(b, 3).mean() / mean(a, 3).mean()
-        print(f"{name:<36s} {d.mean():+8.4f} ±{standard_error(d):6.4f} {d_cal.mean():+10.4f} "
+        print(f"{name:<46s} {d.mean():+8.4f} ±{standard_error(d):6.4f} {d_cal.mean():+10.4f} "
               f"±{standard_error(d_cal):6.4f} {ratio:6.2f}x")
 
 

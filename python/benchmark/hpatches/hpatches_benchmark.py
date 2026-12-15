@@ -1,7 +1,9 @@
 """
-HPatches benchmark of HomLib's point solvers, on precomputed matches (hpatches_features.py).
+HPatches benchmark of HomLib's point, orientation and SIFT solvers, on precomputed matches (hpatches_features.py).
 
 For each pair, the script runs a robust estimator (LOMSAC by default) with every point solver, and
+with the matches of SIFT, whose files have the orientations and the scales of the keypoints, with
+every orientation and SIFT solver too (``FeatureType.Orientation`` and ``ScaleAndOrientation``). It
 reports, for the viewpoint and the illumination sequences:
 - the share of the true inliers that the estimator finds, the true inliers being the matches within
   the inlier threshold of the ground-truth homography. This share ignores false inliers: the corner
@@ -52,6 +54,8 @@ Usage
 -----
     python hpatches_features.py --data_dir data --output data/hpatches_sift.npz
     python hpatches_benchmark.py data/hpatches_sift.npz [--solvers Wadenback3DV2026TwoSided DLT]
+    python hpatches_benchmark.py data/hpatches_sift.npz --solvers ValtonenOrnhagICPR2026OrientationOneSided \
+                                 BarathICCV2019Orientation BarathICCV2019SIFT
                                  [--backend lomsac] [--seeds 3] [--output results.json]
                                  [--protocol gluefactory [--data_dir data]]
     python hpatches_benchmark.py --compare before.json after.json
@@ -72,7 +76,8 @@ from hpatches_data import HPATCHES_DIRNAME, add_image_sizes, load_matches
 # common.py is in the parent directory (benchmark/)
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from common import (  # noqa: E402
-    BACKENDS, inlier_indices, make_estimator, map_points, print_runs, run_info, warn_settings)
+    BACKENDS, feature_fields, inlier_indices, make_estimator, map_points, missing_fields, print_runs, run_info,
+    warn_settings)
 
 # glue-factory's HPatches evaluation: the shorter side of the resized images, and the sequences of
 # large images that it leaves out (HPatches.ignored_scenes in gluefactory/datasets/hpatches.py)
@@ -99,7 +104,10 @@ def resize_pair(pair):
     """The pair in pixels of its two images resized as in glue-factory's evaluation. Resizing an
     image of width w to w' maps x to (x + 0.5) w' / w - 0.5 (pixel centers at integer coordinates),
     and the image center (w - 1) / 2 to (w' - 1) / 2: the points, centered on the image center,
-    scale by w' / w, and likewise in y.
+    scale by w' / w, and likewise in y. The orientations and the scales of the keypoints, if any,
+    follow: a tangent direction (cos, sin), the stored orientation, becomes (w' / w cos, h' / h sin),
+    and a scale is multiplied by sqrt(w' h' / (w h)). The resize keeps the aspect ratio up to the
+    rounding of the sizes, so the angles barely change.
 
     The ground truth follows glue-factory's convention: glue-factory applies the homographies of
     HPatches to coordinates with their origin at the top-left corner of the image, whereas
@@ -114,8 +122,15 @@ def resize_pair(pair):
     S1 = np.diag([w1 / pair["width"], h1 / pair["height"], 1.0])
     S2 = np.diag([w2 / pair["width2"], h2 / pair["height2"], 1.0])
     H = translation(-0.5) @ pair["H"] @ translation(0.5)
-    return dict(x=S1[:2, :2] @ pair["x"], y=S2[:2, :2] @ pair["y"], H=S2 @ H @ np.linalg.inv(S1),
-                width=w1, height=h1, width2=w2, height2=h2)
+    resized = dict(x=S1[:2, :2] @ pair["x"], y=S2[:2, :2] @ pair["y"], H=S2 @ H @ np.linalg.inv(S1),
+                   width=w1, height=h1, width2=w2, height2=h2, ori=None, scale=None)
+    # The scale factors in x and in y, as columns: row 0 for image 1, row 1 for image 2
+    sx, sy = np.array([[S1[0, 0]], [S2[0, 0]]]), np.array([[S1[1, 1]], [S2[1, 1]]])
+    if pair.get("ori") is not None:
+        resized["ori"] = np.arctan2(sy * np.sin(pair["ori"]), sx * np.cos(pair["ori"])) % (2 * np.pi)
+    if pair.get("scale") is not None:
+        resized["scale"] = np.sqrt(sx * sy) * pair["scale"]
+    return resized
 
 
 def translation(a):
@@ -152,7 +167,7 @@ def corner_error(pose, pair):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="HPatches benchmark of HomLib's point solvers")
+    parser = argparse.ArgumentParser(description="HPatches benchmark of HomLib's solvers")
     parser.add_argument("matches", nargs="?", help="The matches file (hpatches_features.py)")
     parser.add_argument("--threshold", type=float, default=3.0,
                         help="Inlier threshold in pixels (of the resized images with --protocol gluefactory)")
@@ -168,9 +183,11 @@ def main():
     parser.add_argument("--seeds", type=int, default=3, help="Runs per pair (random seeds, for LOMSAC)")
     parser.add_argument("--iterations", type=int, default=None,
                         help="Run the estimator for exactly this many iterations")
-    point_solvers = homlib.solver_ids(homlib.FeatureType.Points)
-    parser.add_argument("--solvers", nargs="+", choices=[s.name for s in point_solvers], default=None,
-                        help="SolverId names (default: every point solver)")
+    # The solvers that matches files can run: those of points, and of orientations and scales
+    candidates = [s for s in homlib.solver_ids() if feature_fields(s) is not None]
+    parser.add_argument("--solvers", nargs="+", choices=[s.name for s in candidates], default=None,
+                        help="SolverId names (default: every point solver, and every orientation and SIFT "
+                             "solver if the matches have orientations and scales)")
     parser.add_argument("--non_minimal_strategy", choices=["sample", "overdetermined"], default=None,
                         help="Non-minimal strategy: 'sample' (default) or 'overdetermined'")
     parser.add_argument("--non_minimal_solver", type=str, default=None,
@@ -195,7 +212,14 @@ def main():
         except (ValueError, OSError) as e:
             parser.error(f"{e} (--data_dir: the directory that contains {HPATCHES_DIRNAME})")
 
-    solvers = homlib.solver_ids(names=args.solvers) if args.solvers else point_solvers
+    if args.solvers:
+        solvers = homlib.solver_ids(names=args.solvers)
+        lacking = {s.name: missing for s in solvers if (missing := missing_fields(s, pairs))}
+        if lacking:
+            parser.error("the matches lack what these solvers need: "
+                         + ", ".join(f"{name} ({', '.join(m)})" for name, m in lacking.items()))
+    else:
+        solvers = [s for s in candidates if not missing_fields(s, pairs)]
     nm_solver_obj = homlib.Solver(args.non_minimal_solver) if args.non_minimal_solver else None
     # results[solver][pair] = per seed: (share of the true inliers found, corner error, time)
     results = {s.name: {} for s in solvers}
@@ -205,13 +229,14 @@ def main():
             continue
         x, y = np.ascontiguousarray(pair["x"]), np.ascontiguousarray(pair["y"])
         for s in solvers:
+            inputs = {name: np.ascontiguousarray(pair[name]) for name in feature_fields(s)}
             runs = []
             for seed in range(1, args.seeds + 1):
                 estimator = make_estimator(args.backend, homlib.Solver(s), args.threshold, args.iterations, seed,
                                            non_minimal_strategy=args.non_minimal_strategy,
                                            non_minimal_solver=nm_solver_obj)
                 t0 = time.perf_counter()
-                pose, stats = estimator.estimate(x, y)
+                pose, stats = estimator.estimate(x, y, **inputs)
                 elapsed = time.perf_counter() - t0
                 found = set(inlier_indices(stats))
                 # glue-factory counts a failed estimate (no inlier) as an infinite error

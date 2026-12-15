@@ -14,6 +14,10 @@
 namespace HomLib {
 namespace BarathICCV2019 {
 
+// ori[i]: the orientations of match i in radians, (image 1, image 2), as tangent directions, which
+// the homography's Jacobian A maps (A d1 parallel to d2). SIFT's angle is the gradient direction,
+// which A^-T maps: add pi/2 to it. scale[i]: the scales of match i (image 1, image 2); get_sift
+// uses their ratio.
 std::vector<HomLib::PoseData> get_sift(
         const std::vector<Eigen::Vector2d> &x,
         const std::vector<Eigen::Vector2d> &y,

@@ -137,7 +137,7 @@ h2, w2 = img2.shape[:2]
 ###############################################################################
 # Step 1: Detect SIFT features and match
 
-sift = cv2.SIFT_create(DESIRED_KEYPOINTS)
+sift = cv2.SIFT_create(DESIRED_KEYPOINTS, enable_precise_upscale=True)
 kps1, descs1 = sift.detectAndCompute(img1, None)
 kps2, descs2 = sift.detectAndCompute(img2, None)
 

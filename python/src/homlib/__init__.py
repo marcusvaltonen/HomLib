@@ -3,6 +3,8 @@ from __future__ import annotations
 import warnings
 from abc import ABC, abstractmethod
 
+import numpy as np
+
 from . import _core
 from ._core import (
     __doc__,
@@ -104,6 +106,33 @@ def solver_ids(feature_type=None, names=None):
     return [s for name, s in SolverId.__members__.items()
             if (feature_type is None or Solver(s).feature_type == feature_type)
             and (names is None or name in names)]
+
+
+def sift_angle_to_tangent(angle):
+    """The orientation that the orientation and SIFT solvers take, from a SIFT angle.
+
+    The solvers' ``ori`` is the tangent direction of each keypoint: a direction that the
+    homography's Jacobian A maps from the first image to the second. The angle of SIFT (OpenCV's
+    ``KeyPoint.angle``, VLFeat, COLMAP) or SURF is that of the dominant image gradient, which A^-T
+    maps; turning it by 90 degrees gives the tangent.
+
+    Parameters
+    ----------
+    angle : float or numpy.ndarray
+        Keypoint angles in radians, in the coordinates of the points (e.g.
+        OpenCV's ``KeyPoint.angle`` converted to radians), as a number or an
+        array such as the 2xN ``ori`` of a set of matches.
+
+    Returns
+    -------
+    numpy.ndarray
+        The angles plus pi/2, wrapped to [0, 2 pi), with the shape of ``angle``.
+
+    Examples
+    --------
+    >>> ori = homlib.sift_angle_to_tangent(np.radians([angles1, angles2]))
+    """
+    return np.mod(np.asarray(angle, dtype=float) + np.pi / 2, 2 * np.pi)
 
 
 # ---------------------------------------------------------------------------
@@ -410,11 +439,14 @@ class RobustEstimator(ABC):
         A : numpy.ndarray, optional
             4xN local affine transformations (required for affine solvers).
         ori : numpy.ndarray, optional
-            2xN keypoint angles in radians: row 0 in the first image, row 1
-            in the second (required for orientation and scale-and-orientation
-            solvers).
+            2xN keypoint orientations in radians, the tangent directions
+            (mapped by the homography's Jacobian): row 0 in the first image,
+            row 1 in the second (required for orientation and
+            scale-and-orientation solvers). For SIFT angles, use
+            :func:`sift_angle_to_tangent`.
         scale : numpy.ndarray, optional
-            2xN scale vectors (required for scale-and-orientation solvers).
+            2xN keypoint scales (required for scale-and-orientation solvers);
+            the solvers use the ratio of the two scales of each match.
         scores : numpy.ndarray, optional
             1-D array of per-match confidence scores in [0, 1],
             sorted in descending order.  Used by score-aware
@@ -981,6 +1013,7 @@ __all__ = [
     # Base class
     "Solver",
     "solver_ids",
+    "sift_angle_to_tangent",
     # Problem generation
     "ProblemConfig",
     "ProblemInstance",
