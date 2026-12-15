@@ -40,22 +40,34 @@ file, which make sense only where that wall is the dominant plane.
 Running it
 ----------
 
-The release
-`test-data-v1 <https://github.com/marcusvaltonen/HomLib/releases/tag/test-data-v1>`__
-of HomLib has the benchmark's data, each file with its SHA-256:
+The releases of HomLib have the benchmark's data, each file with its SHA-256:
 
-- ``grossmunster_sift.npz`` (0.6 MB): the SIFT matches and the ground truth
-  of the pairs, all that the benchmark needs;
-- ``grossmunster_sfm.zip`` (27 MB): the reconstruction of the whole scene, in
-  COLMAP's format, to recompute the ground truth or for other uses.
+- ``grossmunster_sift.npz`` (0.8 MB, release
+  `test-data-v2 <https://github.com/marcusvaltonen/HomLib/releases/tag/test-data-v2>`__):
+  the SIFT matches and the ground truth of the pairs, all that the benchmark
+  needs. The matches follow the layout of :doc:`HEB <heb>`'s (the points in
+  pixels, the SIFT angles in degrees and the scales of the keypoints, the SNN
+  ratio, and an inlier label, 1.0 for the matches within 5 px of the ground
+  truth and 0.0 for the others, as HEB labels its matches), as those of
+  :doc:`HPatches <hpatches>`. The benchmark doesn't read the labels: it counts
+  the inliers that the estimator finds. With the angles, ``--solvers`` can run
+  the orientation and the SIFT solvers too. The loader turns the angles into
+  the tangent directions that these solvers take
+  (:func:`homlib.sift_angle_to_tangent`). The file of ``test-data-v1`` has the
+  same points, centered on the principal point, without the angles: it runs
+  the point solvers only;
+- ``grossmunster_sfm.zip`` (27 MB, release
+  `test-data-v1 <https://github.com/marcusvaltonen/HomLib/releases/tag/test-data-v1>`__):
+  the reconstruction of the whole scene, in COLMAP's format, to recompute the
+  ground truth or for other uses.
 
 .. code-block:: bash
 
    cd data
-   for f in grossmunster_sift.npz grossmunster_sfm.zip; do
-       curl -LO https://github.com/marcusvaltonen/HomLib/releases/download/test-data-v1/$f
-       curl -LO https://github.com/marcusvaltonen/HomLib/releases/download/test-data-v1/$f.sha256
-       shasum -a 256 -c $f.sha256
+   for f in test-data-v2/grossmunster_sift.npz test-data-v1/grossmunster_sfm.zip; do
+       curl -LO https://github.com/marcusvaltonen/HomLib/releases/download/$f
+       curl -LO https://github.com/marcusvaltonen/HomLib/releases/download/$f.sha256
+       shasum -a 256 -c $(basename $f).sha256
    done
    unzip grossmunster_sfm.zip
    cd ..
@@ -150,3 +162,40 @@ et al.'s solvers are the fastest of each kind. The errors are a quarter to a hal
 of the paper's: most of them come from one pair, 2519/2520 (``--per_pair``),
 which may not be the paper's sixth pair, and the paper's ground truth may
 differ from this one. The times are those of a different computer.
+
+The orientation and the SIFT solvers run with ``--solvers`` (on the same
+computer, with the file of test-data-v2):
+
+.. code-block:: bash
+
+   python benchmark/grossmunster/grossmunster_benchmark.py data/grossmunster_sift.npz --solvers \
+       BarathICCV2019Orientation BarathICCV2019SIFT ValtonenOrnhagICPR2026OrientationOneSided \
+       ValtonenOrnhagICPR2026OrientationOneSidedRight
+
+.. list-table::
+   :header-rows: 1
+
+   * - Solver
+     - Error
+     - Error (cal.)
+     - Inliers
+   * - :class:`~homlib.BarathICCV2019Orientation`
+     - 0.411
+     - 0.460
+     - 154
+   * - :class:`~homlib.BarathICCV2019SIFT`
+     - 0.423
+     - 0.415
+     - 146
+   * - :class:`~homlib.ValtonenOrnhagICPR2026OrientationOneSided`
+     - 0.398
+     - 0.458
+     - 159
+   * - :class:`~homlib.ValtonenOrnhagICPR2026OrientationOneSidedRight`
+     - 0.239
+     - 0.322
+     - 165
+
+They model no distortion, or that of one image only, so on these fisheye
+pairs they find fewer than half of the inliers of the two-sided solvers
+(about 345), and errors 20 to 40 times larger.

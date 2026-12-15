@@ -37,6 +37,8 @@ std::vector<HomLib::PoseData> get_affine(
         const std::vector<Eigen::Matrix2d> &A,
         bool extra_check
 );
+// ori[i]: the orientations of match i in radians, (image 1, image 2), as tangent directions, which
+// the homography's Jacobian maps; SIFT's angle (the gradient direction) needs pi/2 added.
 std::vector<HomLib::PoseData> get_ori(
         const std::vector<Eigen::Vector2d> &x,
         const std::vector<Eigen::Vector2d> &y,

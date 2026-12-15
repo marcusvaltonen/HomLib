@@ -1,7 +1,18 @@
 """
-HEB benchmark of HomLib's point solvers: the Homography Estimation Benchmark of Barath, Mishkin,
-Polic, Förstner and Matas ("A Large Scale Homography Benchmark", CVPR 2023,
+HEB benchmark of HomLib's point, orientation and SIFT solvers: the Homography Estimation Benchmark of
+Barath, Mishkin, Polic, Förstner and Matas ("A Large Scale Homography Benchmark", CVPR 2023,
 https://github.com/danini/homography-benchmark), with the protocol of its paper.
+
+Its matches have the angles and the scales of their SIFT keypoints (columns 4 to 7 of corr_*, as
+the benchmark's test_gcransac.py reads them: angle1, angle2, scale1, scale2), which the orientation
+and the SIFT solvers (``FeatureType.Orientation`` and ``ScaleAndOrientation``) get as ``ori`` and
+``scale``. Measured on the ground-truth inliers, against the ground-truth homographies (hom_*):
+the angles are OpenCV's ``KeyPoint.angle``, in degrees, in pixel coordinates with y down: the
+gradient direction, which the Jacobian A of the homography maps with A^-T (median error 2.5
+degrees, 4.7 degrees with A); the scales are OpenCV's ``KeyPoint.size`` (twice sigma; the smallest
+is 1.796, OpenCV's), with a ratio that follows sqrt(det A) (median 1.005). The script turns the
+angles into the tangent directions that the solvers take (common.corr_orientations), as the
+HPatches and Grossmünster loaders do.
 
 The dataset gives, for homographies between image pairs of 10 scenes of the 1DSfM photo
 collections (a pair can have several, of different planes), the SIFT matches with their SNN ratios
@@ -90,7 +101,8 @@ import homlib
 # common.py is in the parent directory (benchmark/)
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from common import (  # noqa: E402
-    BACKENDS, inlier_indices, make_estimator, map_points, print_runs, run_info, warn_settings)
+    BACKENDS, corr_orientations, feature_fields, inlier_indices, make_estimator, map_points, print_runs, run_info,
+    warn_settings)
 
 # The scenes of each split and the scale of their reconstruction (to metres), as the benchmark's
 # dataset_configuration.yaml
@@ -120,8 +132,9 @@ def scene_file(path, split, scene):
 
 
 def read_pair(f, pair):
-    """The matches (Nx10: x1, y1, x2, y2, angles, scales, SNN ratio, ground-truth inlier), the
-    relative pose (3x4) and the intrinsics and sizes (width, height) of the two images"""
+    """The matches (Nx10, common.CORR_COLUMNS: x1, y1, x2, y2, the SIFT angles and scales of the two
+    keypoints, the SNN ratio, whether it is a ground-truth inlier), the relative pose (3x4) and the
+    intrinsics and sizes (width, height) of the two images"""
     a, b = "_".join(pair.split("_")[0:3]), "_".join(pair.split("_")[3:6])
     return (f[f"corr_{pair}"][()], f[f"pose_{pair}"][()], f[f"K_{a}"][()], f[f"K_{b}"][()],
             np.ravel(f[f"size_{a}"][()]), np.ravel(f[f"size_{b}"][()]))
@@ -164,6 +177,8 @@ def run_pair(job):
         x = np.ascontiguousarray((corr[keep, 0:2] - c1).T)
         y = np.ascontiguousarray((corr[keep, 2:4] - c2).T)
         solver = homlib.Solver(homlib.solver_ids(names=[name])[0])
+        ori, scale = corr_orientations(corr[keep])   # the tangent directions, for the orientation solvers
+        inputs = {field: dict(ori=ori, scale=scale)[field] for field in feature_fields(solver.id)}
         runs = []
         for seed in range(1, seeds + 1):
             if x.shape[1] < 4:   # no estimation, so no time (NaN, left out of the mean time)
@@ -171,7 +186,7 @@ def run_pair(job):
                 continue
             estimator = make_estimator(backend, solver, float(threshold), int(iterations), seed)
             t0 = time.perf_counter()
-            model, stats = estimator.estimate(x, y)
+            model, stats = estimator.estimate(x, y, **inputs)
             elapsed = time.perf_counter() - t0
             n_in = len(inlier_indices(stats))
             err_R = err_t = transfer = FAILED
@@ -333,9 +348,10 @@ def compare(path_a, path_b):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="HEB benchmark of HomLib's point solvers")
+    parser = argparse.ArgumentParser(description="HEB benchmark of HomLib's point, orientation and SIFT solvers")
     sub = parser.add_subparsers(dest="command", required=True)
-    point_solvers = [s.name for s in homlib.solver_ids(homlib.FeatureType.Points)]
+    # Every solver but the affine ones, whose affinities HEB doesn't have
+    solvers = [s.name for s in homlib.solver_ids() if feature_fields(s) is not None]
     for name in ("tune", "test"):
         p = sub.add_parser(name)
         p.add_argument("path", help="The dataset directory (with test/ and training_and_validation/)")
@@ -343,7 +359,7 @@ def main():
         p.add_argument("--backend", choices=sorted(BACKENDS), default="lomsac",
                        help="Robust estimator (default: lomsac). The others need HomLib built with them")
         p.add_argument("--seeds", type=int, default=1, help="Runs per pair (random seeds, for LOMSAC)")
-        p.add_argument("--solvers", nargs="+", choices=point_solvers, default=point_solvers)
+        p.add_argument("--solvers", nargs="+", choices=solvers, default=solvers)
         p.add_argument("--jobs", type=int, default=os.cpu_count(), help="Processes (default: one per core)")
     tune_p, test_p = sub.choices["tune"], sub.choices["test"]
     tune_p.add_argument("--max_pairs", type=int, default=250,
