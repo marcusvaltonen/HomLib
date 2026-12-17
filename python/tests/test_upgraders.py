@@ -5,10 +5,11 @@ Uses homlib.generate_problem_instance() as ground truth: it outputs matched
 the affine2sift decomposition, with q = sqrt(det(A)) as the relative scale.
 """
 
+import os
 import sys
+import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
 
 import numpy as np
 
@@ -289,77 +290,33 @@ class TestBarathAffineUpgrader(unittest.TestCase):
                         f"Max relative error {max_err:.2e} at machine precision")
 
 
-class TestS3EstiUpgraderSign(unittest.TestCase):
-    """Verify S3EstiUpgrader passes angles through without extra negation.
+class TestS3EstiFirstScaleAngle(unittest.TestCase):
+    """Test _first_scale_angle directly — no torch, no mocks."""
 
-    S3Esti's get_wrap_patches_multi already returns -angle (OpenCV convention).
-    The upgrader must use sa_results[1] directly.  We mock _estimate_scale_angle
-    to inject known values and verify the sign survives.
-    """
+    def test_keeps_angle_sign(self):
+        """Angles must come through without negation (sa_results[1] used directly)."""
+        from features import _first_scale_angle
 
-    def test_angle_sign_positive_rotation(self):
-        """A +30deg rotation should produce angle differences near +30deg."""
-        from features import S3EstiUpgrader
+        sa = [np.array([0.5, 0.25, 1.0]), np.array([0.3, -1.2, 9.9])]
+        scales, angles = _first_scale_angle(sa, [1, 0, 1], 2)
+        np.testing.assert_allclose(angles, [-1.2, 0.3])
+        np.testing.assert_allclose(scales, [4.0, 2.0])
 
-        n = 20
-        true_rotation = np.deg2rad(30.0)
-        angles1 = np.random.default_rng(42).uniform(-np.pi, np.pi, n)
-        angles2 = angles1 + true_rotation
-        scales = np.ones(n) * 5.0
+    def test_first_estimate_wins(self):
+        """When a point appears more than once, the first estimate is kept."""
+        from features import _first_scale_angle
 
-        inp = PointMatchResult(
-            points1=np.random.default_rng(1).uniform(0, 500, (n, 2)),
-            points2=np.random.default_rng(2).uniform(0, 500, (n, 2)),
-            scores=np.ones(n),
-        )
-
-        with patch.object(S3EstiUpgrader, '__init__', lambda self, *a, **kw: None):
-            upgrader = S3EstiUpgrader.__new__(S3EstiUpgrader)
-            call_count = [0]
-
-            def fake_estimate(self, path, points):
-                a = angles1 if call_count[0] == 0 else angles2
-                s = scales.copy()
-                call_count[0] += 1
-                return s, a
-
-            with patch.object(S3EstiUpgrader, '_estimate_scale_angle', fake_estimate):
-                out = upgrader.upgrade(inp, path1="img1.jpg", path2="img2.jpg")
-
-        diff = out.angles2 - out.angles1
-        np.testing.assert_allclose(diff, true_rotation, atol=1e-12,
-                                   err_msg="Angle differences should be +30deg, not -30deg")
-
-    def test_angle_not_negated(self):
-        """Directly verify that upgrade() does not negate the angles from _estimate_scale_angle."""
-        from features import S3EstiUpgrader
-
-        known_angles = np.array([0.5, -1.0, 2.3, -0.1])
-        known_scales = np.array([3.0, 4.0, 5.0, 6.0])
-        inp = PointMatchResult(
-            points1=np.zeros((4, 2)), points2=np.zeros((4, 2)), scores=np.ones(4),
-        )
-
-        with patch.object(S3EstiUpgrader, '__init__', lambda self, *a, **kw: None):
-            upgrader = S3EstiUpgrader.__new__(S3EstiUpgrader)
-
-            def fake_estimate(self, path, points):
-                return known_scales.copy(), known_angles.copy()
-
-            with patch.object(S3EstiUpgrader, '_estimate_scale_angle', fake_estimate):
-                out = upgrader.upgrade(inp, path1="a.jpg", path2="b.jpg")
-
-        np.testing.assert_array_equal(out.angles1, known_angles)
-        np.testing.assert_array_equal(out.angles2, known_angles)
-        np.testing.assert_array_equal(out.scales1, known_scales)
-        np.testing.assert_array_equal(out.scales2, known_scales)
+        sa = [np.array([2.0, 4.0, 8.0]), np.array([0.1, 0.2, 0.3])]
+        scales, angles = _first_scale_angle(sa, [0, 1, 0], 2)
+        np.testing.assert_allclose(angles, [0.1, 0.2])
+        np.testing.assert_allclose(scales, [0.5, 0.25])
 
 
-S3ESTI_PATHS = [
+S3ESTI_PATHS = [Path(p) for p in [os.environ.get("HOMLIB_S3ESTI_DIR")] if p] + [
     Path(__file__).resolve().parent.parent.parent / "thirdparty" / "S3Esti",
     Path.home() / "S3Esti",
 ]
-HPATCHES_DIRS = [
+HPATCHES_DIRS = [Path(p) for p in [os.environ.get("HOMLIB_HPATCHES_DIR")] if p] + [
     Path("/mnt/data/RoMAffine_datasets/hpatches-sequences-release"),
 ]
 
@@ -399,10 +356,11 @@ class TestS3EstiIntegration(unittest.TestCase):
         angle_deg = 30.0
         center = (w / 2, h / 2)
         M = cv2.getRotationMatrix2D(center, -angle_deg, 1.5)
-        warped_path = str(Path(__file__).parent / "_s3esti_warped.ppm")
-        cv2.imwrite(warped_path, cv2.warpAffine(img, M, (w, h)))
 
-        try:
+        with tempfile.TemporaryDirectory() as tmp:
+            warped_path = str(Path(tmp) / "warped.ppm")
+            cv2.imwrite(warped_path, cv2.warpAffine(img, M, (w, h)))
+
             sift = SIFT(num_features=4000, lowe_ratio=0.8)
             sift_result = sift(img_path, warped_path)
             self.assertGreater(len(sift_result.points1), 50)
@@ -422,8 +380,6 @@ class TestS3EstiIntegration(unittest.TestCase):
                                f"S3Esti median angle diff {median_diff:+.1f} should be positive for +30deg rotation")
             self.assertAlmostEqual(median_diff, angle_deg, delta=5.0,
                                    msg=f"S3Esti median angle diff {median_diff:+.1f} should be near +30 deg")
-        finally:
-            Path(warped_path).unlink(missing_ok=True)
 
 
 if __name__ == '__main__':

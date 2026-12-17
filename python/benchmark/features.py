@@ -275,7 +275,7 @@ class LoMa(FeatureMatcher):
             valid = m0[0] > -1
             kpts1 = to_pixel_coords(k1[0][self._torch.where(valid)[0]], h1, w1).cpu().numpy()
             kpts2 = to_pixel_coords(k2[0][m0[0][valid]], h2, w2).cpu().numpy()
-            scores = scores0[0][valid].cpu().numpy()
+            scores = scores0[0][valid].float().cpu().numpy()
         except Exception as e:
             print(f"LoMa failed on {path1} and {path2}: {e}")
             kpts1 = kpts2 = np.zeros((0, 2))
@@ -466,6 +466,19 @@ class BarathAffineUpgrader(FeatureUpgrader):
         )
 
 
+def _first_scale_angle(sa_results, pids, n):
+    """The first (best) estimate of each of n points: its scale (1 / the net's output) and its angle."""
+    scales = np.zeros(n)
+    angles = np.zeros(n)
+    seen = set()
+    for i, pid in enumerate(pids):
+        if pid not in seen:
+            seen.add(pid)
+            scales[pid] = 1.0 / (sa_results[0][i] + 1e-16)
+            angles[pid] = sa_results[1][i]
+    return scales, angles
+
+
 class S3EstiUpgrader(FeatureUpgrader):
     """Upgrade point matches to scale+orientation using S3Esti (EstiNet).
 
@@ -529,20 +542,7 @@ class S3EstiUpgrader(FeatureUpgrader):
             scale_angle_result_list=sa_results, point_id_list=pid_list,
         )
 
-        raw_scales = 1.0 / (sa_results[0] + 1e-16)
-        raw_angles = sa_results[1]
-        pids = pid_list[0]
-
-        # Take the first (best) estimate per point
-        scales = np.zeros(len(pts))
-        angles = np.zeros(len(pts))
-        seen = set()
-        for i, pid in enumerate(pids):
-            if pid not in seen:
-                seen.add(pid)
-                scales[pid] = raw_scales[i]
-                angles[pid] = raw_angles[i]
-        return scales, angles
+        return _first_scale_angle(sa_results, pid_list[0], len(pts))
 
     def upgrade(self, result, *, path1, path2):
         scales1, angles1 = self._estimate_scale_angle(path1, result.points1)

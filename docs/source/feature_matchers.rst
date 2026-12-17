@@ -203,7 +203,7 @@ Requires ``kornia`` and ``kornia_moons``.
    from features import AffNet
    matcher = AffNet(num_features=4000)
    result = matcher("image1.jpg", "image2.jpg")
-   A_relative = result.relative_affines()  # Nx2x2 for estimator.estimate(x, y, A=...)
+   A = result.relative_affines().reshape(-1, 4).T  # 4xN, for estimator.estimate(x, y, A=A)
 
 
 .. _fm_denseaffine:
