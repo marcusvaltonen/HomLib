@@ -91,10 +91,10 @@ TEST_CASE("Refinements: the gradient of the cost vanishes at the result, for eve
                     H(i, j) += (i == 2 && j < 2 ? 0.05 : 0.2) * u(rng);
             std::vector<Eigen::Vector2d> x1, x2;
             for (int i = 0; i < 100; i++) {
-                const Eigen::Vector2d a(u(rng), u(rng));
+                const Eigen::Vector2d a{u(rng), u(rng)};
                 const Eigen::Vector2d z = (H * Eigen::Vector3d(a(0), a(1), 1.0 + k1 * a.squaredNorm())).hnormalized();
                 x1.push_back(a);
-                x2.push_back((d2 ? Distort(z, k2) : z) + Eigen::Vector2d(g(rng), g(rng)));
+                x2.push_back((d2 ? Distort(z, k2) : z) + Eigen::Vector2d{g(rng), g(rng)});
             }
             HomLib::PoseData p;
             p.homography = H / H(2, 2);
@@ -130,8 +130,8 @@ TEST_CASE("Refinements: a model of an identity with distortion still fits its po
     std::normal_distribution<double> g(0.0, 3e-3);
     std::vector<Eigen::Vector2d> x1, x2;
     for (int i = 0; i < 300; i++) {
-        x1.emplace_back(u(rng), u(rng));
-        x2.push_back(x1.back() + Eigen::Vector2d(g(rng), g(rng)));
+        x1.push_back(Eigen::Vector2d{u(rng), u(rng)});
+        x2.push_back(x1.back() + Eigen::Vector2d{g(rng), g(rng)});
     }
     for (DistortionCase model : {DistortionCase::ONE_SIDED_LEFT, DistortionCase::TWO_SIDED_EQUAL, DistortionCase::TWO_SIDED}) {
         HomLib::PoseData p;

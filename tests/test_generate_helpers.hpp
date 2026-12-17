@@ -18,7 +18,7 @@ inline void generate_one_sided_left(
     x->resize(n);
     y->resize(n);
     for (int i = 0; i < n; i++) {
-        (*x)[i] = Eigen::Vector2d(coord(rng), coord(rng));
+        (*x)[i] = Eigen::Vector2d{coord(rng), coord(rng)};
         Eigen::Vector3d tmp = H * (*x)[i].homogeneous();
         Eigen::Vector2d yu = tmp.hnormalized();
         Eigen::Vector2d yd;
@@ -38,7 +38,7 @@ inline void generate_two_sided_equal(
     x->resize(n);
     y->resize(n);
     for (int i = 0; i < n; i++) {
-        Eigen::Vector2d xu(coord(rng), coord(rng));
+        Eigen::Vector2d xu{coord(rng), coord(rng)};
         Eigen::Vector2d xd, yd;
         REQUIRE(HomLib::try_radialdistort(xu, k, xd));
         (*x)[i] = xd;
