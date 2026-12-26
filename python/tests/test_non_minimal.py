@@ -313,9 +313,13 @@ class NmSolverWiringTestCase(unittest.TestCase):
         y = np.array(inst.x2).T
         A = np.array([np.asarray(a).flatten() for a in inst.A]).T
         ori = np.column_stack(inst.ori)
+        # Outliers at random positions: SupeRANSAC's default sampler (PROSAC) draws its first
+        # samples from the first points, and with the outliers there it can stop before it
+        # draws two inliers
         rng = np.random.RandomState(42)
-        x[:, :n_outliers] = rng.randn(2, n_outliers) * 5
-        y[:, :n_outliers] = rng.randn(2, n_outliers) * 5
+        outliers = rng.choice(n_points, n_outliers, replace=False)
+        x[:, outliers] = rng.randn(2, n_outliers) * 5
+        y[:, outliers] = rng.randn(2, n_outliers) * 5
         return x, y, A, ori, inst
 
     def test_lomsac_affine_barath_with_nm_solver(self):
