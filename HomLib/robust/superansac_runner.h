@@ -132,10 +132,14 @@ void initialize_neighborhood(
     if (settings.neighborhood == NeighborhoodType::Grid) {
         auto* grid = dynamic_cast<GridNeighborhoodGraph<DimensionNumber>*>(graph.get());
         const double density = settings.neighborhoodSettings.neighborhoodGridDensity;
+        // density cells along each point coordinate, over the points' range, whatever the unit
+        // (HomLib's coordinates are often normalized), with a tiny positive floor if all points
+        // have the same coordinate. SupeRANSAC's grid clamps the points at the maximum into the
+        // last cell. One cell along the other columns (affine entries, orientations, scales).
         std::vector<double> cellSizes(DimensionNumber);
         for (size_t i = 0; i < DimensionNumber; ++i) {
             double range = data.col(i).maxCoeff() - data.col(i).minCoeff();
-            cellSizes[i] = std::max(1.0, range / density);
+            cellSizes[i] = i < 4 ? std::max(range / density, 1e-9) : range + 1.0;
         }
         grid->setCellSizes(cellSizes, static_cast<size_t>(density));
     } else if (settings.neighborhood == NeighborhoodType::FLANN_KNN) {
