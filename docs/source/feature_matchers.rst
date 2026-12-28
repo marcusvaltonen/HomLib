@@ -84,7 +84,9 @@ Scale-Invariant Feature Transform :cite:`Lowe2004`.
 - **Detector/descriptor:** OpenCV ``SIFT_create``
 - **Matcher:** BFMatcher + Lowe's ratio test (default threshold 0.8)
 - **Returns:** ``ScaleOrientationMatchResult`` with angles (from ``cv2.KeyPoint.angle``,
-  converted to radians) and scales (from ``cv2.KeyPoint.size``)
+  converted to radians) and scales (from ``cv2.KeyPoint.size``). The angles are gradient
+  directions: convert them with ``homlib.sift_angle_to_tangent`` before the orientation solvers
+  (the axes of affine frames, as from AffNet, are tangents already).
 - **Constructor:** ``SIFT(num_features=4000, lowe_ratio=0.8)``
 
 With OpenCV 4.8+, uses SIFT's precise upscaling for improved keypoint accuracy.

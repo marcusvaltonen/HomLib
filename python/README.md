@@ -17,7 +17,7 @@ The scripts in ``benchmark/`` compare the solvers and robust estimators on real 
 HPatches pairs:
 
 ```console
-uv pip install opencv-python tqdm
+uv pip install 'opencv-python>=4.8' tqdm
 python benchmark/hpatches/hpatches_features.py --data_dir data --output data/hpatches_sift.npz
 python benchmark/hpatches/hpatches_benchmark.py data/hpatches_sift.npz --output sift.json
 python benchmark/synthetic/synthetic_benchmark.py --output synthetic.json

@@ -40,7 +40,7 @@ and a few packages (``h5py`` is for the HEB benchmark):
 
 .. code-block:: bash
 
-   pip install opencv-python tqdm h5py
+   pip install 'opencv-python>=4.8' tqdm h5py
 
 The benchmarks that match images themselves (HPatches) use OpenCV SIFT by
 default, or learned matchers: `LightGlue <https://github.com/cvg/LightGlue>`__ (with

@@ -110,7 +110,7 @@ def detect_and_match_sift(img1, img2, max_kpts=DESIRED_KEYPOINTS):
     Detect SIFT keypoints/descriptors and match them with a brute‑force
     matcher followed by Lowe's ratio test.
     """
-    sift = cv2.SIFT_create(max_kpts)
+    sift = cv2.SIFT_create(max_kpts, enable_precise_upscale=True)
     kps1, descs1 = sift.detectAndCompute(img1, None)
     kps2, descs2 = sift.detectAndCompute(img2, None)
 
@@ -299,10 +299,11 @@ def verify_homlib_ori(kps1, kps2, tentatives, H_gt,
     src_pts = np.float32([kps1[m.queryIdx].pt for m in tentatives]).reshape(-1, 2).T
     dst_pts = np.float32([kps2[m.trainIdx].pt for m in tentatives]).reshape(-1, 2).T
 
-    # Orientation data (in radians)
+    # Orientation data: SIFT's angles (gradient directions, in degrees) as the tangent directions,
+    # in radians, that the solvers take
     src_ori = np.float32([kps1[m.queryIdx].angle for m in tentatives])
     dst_ori = np.float32([kps2[m.trainIdx].angle for m in tentatives])
-    ori = np.vstack((src_ori, dst_ori)) / 180.0 * np.pi
+    ori = homlib.sift_angle_to_tangent(np.vstack((src_ori, dst_ori)) / 180.0 * np.pi)
 
     src_centered, T1, _ = center_points_and_get_transforms(src_pts, width1, height1)
     dst_centered, _, T2_inv = center_points_and_get_transforms(dst_pts, width2, height2)
@@ -386,7 +387,8 @@ def compute_affnet_hardnet_features(img1, img2, desired_kpts):
     img1_torch = img1_torch.to(device)
     img2_torch = img2_torch.to(device)
 
-    detector = OpenCVDetectorWithAffNetKornia(cv2.SIFT_create(desired_kpts), max_kpts=desired_kpts)
+    detector = OpenCVDetectorWithAffNetKornia(cv2.SIFT_create(desired_kpts, enable_precise_upscale=True),
+                                              max_kpts=desired_kpts)
     descriptor = KF.LAFDescriptor(KF.HardNet(True)).eval()
     feature = KF.LocalFeature(detector, descriptor)
 

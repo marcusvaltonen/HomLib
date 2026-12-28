@@ -202,6 +202,7 @@ The code is built in C++17 by default; it also builds in C++20 and C++23 (config
 
 ### Direct estimation
 ```python
+import numpy as np
 import homlib
 
 # Point-based solver
@@ -214,7 +215,9 @@ poses = aff_solver.estimate(x, y, A=affine_matrices)  # A is 4xN
 
 # Orientation-covariant solver
 ori_solver = homlib.ValtonenOrnhagICPR2026OrientationOneSided()
-poses = ori_solver.estimate(x, y, ori=orientations)  # ori is 2xN
+# ori is 2xN: the tangent directions in radians; SIFT's angles need converting
+orientations = homlib.sift_angle_to_tangent(np.radians([angles1, angles2]))
+poses = ori_solver.estimate(x, y, ori=orientations)
 ```
 
 ### Robust estimation with LOMSAC

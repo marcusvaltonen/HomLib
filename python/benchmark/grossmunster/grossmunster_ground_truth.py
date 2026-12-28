@@ -33,8 +33,12 @@ homography from a 3D reconstruction. The script rebuilds that ground truth:
    are the coordinates of HomLib's division model, whose undistortion keeps the scale at the
    distortion center: the solvers estimate H in them, from the points centered on the principal
    point.
-4. SIFT matches of each pair (OpenCV SIFT, 8000 keypoints, Lowe's ratio test at 0.8, as the paper;
-   hpatches_features.py), saved with the ground truth in a ``.npz`` file.
+4. SIFT matches of each pair (OpenCV SIFT with precise upscaling, 8000 keypoints, Lowe's ratio test
+   at 0.8, as the paper; ``features.SIFT``), saved with the ground truth in a ``.npz`` file, with
+   the angles and the scales of their keypoints in the fisheye images, for the orientation and the
+   SIFT solvers, in the layout of HEB's matches (as hpatches_features.py writes them). The inlier
+   labels are HEB's: 1.0 for the matches within 5 px of the ground truth (mapped with the
+   calibration, as below), 0.0 for the others; the benchmark doesn't read them.
 
 The script checks the ground truth on two sets of correspondences, mapped with it and with the
 calibration (the fisheye undistortion of image 1, H, the fisheye distortion of image 2), in pixels of
@@ -60,7 +64,7 @@ directory that contains ``images/``.
 
 Requirements
 ------------
-pip install pycolmap opencv-python tqdm
+pip install pycolmap 'opencv-python>=4.8' tqdm
 
 Usage
 -----
@@ -79,9 +83,10 @@ import pycolmap
 
 from grossmunster_data import OTHER_PAIRS, PAIRS, image_name, pair_key, save_matches
 
-# features.py is in the parent directory (benchmark/)
+# features.py and common.py are in the parent directory (benchmark/)
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from features import SIFT  # noqa: E402
+from common import match_corr  # noqa: E402
 
 # The images of the reconstruction, DSC_2510 to DSC_2522
 IMAGES = (2510, 2522)
@@ -325,14 +330,16 @@ def main():
         else:   # too few tracks to check the ground truth (or a reconstruction in pieces)
             r_gt = r_fit = np.full(1, np.nan)
         result = matcher(str(image_dir / name1), str(image_dir / name2))
-        p1, p2, scores = result.points1, result.points2, result.scores
+        p1, p2 = result.points1, result.points2
         r = np.linalg.norm(camera.map(H, p1) - p2, axis=1)
         mark = " *" if (a, b) in PAIRS else ""
         print(f"{pair_key(a, b):<10s} {len(t1):12d} {np.median(r_gt):6.2f} {np.percentile(r_gt, 90):6.2f} "
               f"{np.median(r_fit):9.2f} {np.percentile(r_fit, 90):6.2f}     {len(p1):12d} {np.sum(r < 1):7d} "
               f"{np.sum(r < 3):7d}{mark}")
         if (a, b) in PAIRS or (a, b) in OTHER_PAIRS or len(p1) > MIN_MATCHES:
-            pairs[pair_key(a, b)] = dict(x=(p1 - camera.center).T, y=(p2 - camera.center).T, H=H, scores=scores)
+            # HEB's layout, with HEB's inlier labels: r < 5 px (common.LABEL_THRESHOLD)
+            corr = match_corr(result, r, sift=True)
+            pairs[pair_key(a, b)] = dict(corr=corr, H=H)
     print(f"(* the benchmark's default pairs; residuals in pixels of the second image. The file has these pairs, "
           f"{', '.join(pair_key(*p) for p in OTHER_PAIRS)}, and those with more than {MIN_MATCHES} matches)")
 

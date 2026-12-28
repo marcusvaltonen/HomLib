@@ -22,7 +22,7 @@ import homlib
 img1 = cv2.imread('img/grafA.png', cv2.IMREAD_GRAYSCALE)
 img2 = cv2.imread('img/grafB.png', cv2.IMREAD_GRAYSCALE)
 
-sift = cv2.SIFT_create(8000)
+sift = cv2.SIFT_create(8000, enable_precise_upscale=True)
 kps1, des1 = sift.detectAndCompute(img1, None)
 kps2, des2 = sift.detectAndCompute(img2, None)
 

@@ -1,9 +1,14 @@
 """Grossmünster Church: the image pairs, and the matches files of grossmunster_ground_truth.py."""
 
 import json
+import sys
 from pathlib import Path
 
 import numpy as np
+
+# common.py is in the parent directory (benchmark/)
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from common import corr_orientations  # noqa: E402
 
 # The six pairs of Wadenbäck et al. (3DV 2026, Section 5), images DSC_<n>.JPG. The first five are
 # those given by the authors (https://github.com/marcusvaltonen/HomLib/issues/42), who dropped
@@ -41,21 +46,29 @@ def pair_key(a, b):
 
 
 def save_matches(path: Path, pairs, scene):
-    """Save the matches to a .npz file. pairs maps "a-b" to dict(x, y: 2xN points of images a and b,
-    centered on the principal point; H: the ground truth in these coordinates; scores: N scores of
-    the matches). scene: dict of arrays (the calibration, the camera centers, the plane points...)
-    and of JSON-serializable values, saved as "scene:<name>"."""
+    """Save the matches to a .npz file. pairs maps "a-b" to dict(corr: the matches of images a and
+    b, Nx10, in the layout of HEB (common.CORR_COLUMNS: the points in pixels, the SIFT angles in
+    degrees and scales, the SNN ratio, and the inlier labels, 1.0 within 5 px of the ground truth and
+    0.0 otherwise, as HEB's: common.LABEL_THRESHOLD); H: the ground truth, in the coordinates
+    centered on the principal point). scene: dict of arrays (the calibration, the camera
+    centers, the plane points...) and of JSON-serializable values, saved as "scene:<name>"; its
+    principal_point centers the points."""
     flat = {}
     for k, p in pairs.items():
-        for name in ("x", "y", "H", "scores"):
-            flat[f"{k}:{name}"] = p[name]
+        flat[k + ":corr"], flat[k + ":H"] = p["corr"], p["H"]
     for name, v in scene.items():
         flat[f"scene:{name}"] = v if isinstance(v, np.ndarray) else np.array(json.dumps(v))
     np.savez_compressed(path, **flat)
 
 
 def load_matches(path: Path):
-    """(pairs, scene) saved by save_matches"""
+    """(pairs, scene) saved by save_matches, or of the older files (test-data-v1). The pairs are
+    dicts of x, y: 2xN points centered on the principal point; H: the ground truth in these
+    coordinates; scores: N scores, 1 - the SNN ratio; ori, scale: 2xN orientations (the tangent
+    directions, in radians: common.corr_orientations) and scales of the keypoints, row 0 in image a
+    and row 1 in image b. The inlier labels of the file aren't returned: the benchmark doesn't use
+    them. The older files have the centered points and the scores (":x", ":y", ":scores") instead of
+    ":corr", and no orientations: ori and scale are None."""
     flat = np.load(path)
     pairs, scene = {}, {}
     for f in flat.files:
@@ -65,4 +78,12 @@ def load_matches(path: Path):
             scene[name] = json.loads(v.item()) if v.dtype.kind == "U" else v
         else:
             pairs.setdefault(k, {})[name] = flat[f]
+    for p in pairs.values():
+        if "corr" in p:
+            corr = p.pop("corr")
+            p["x"], p["y"] = (corr[:, 0:2] - scene["principal_point"]).T, (corr[:, 2:4] - scene["principal_point"]).T
+            p["scores"] = 1 - corr[:, 8]
+            p["ori"], p["scale"] = corr_orientations(corr)
+        else:
+            p["ori"] = p["scale"] = None
     return pairs, scene

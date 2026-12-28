@@ -64,12 +64,14 @@ Functions
 ---------
 
 :func:`solver_ids` lists the solvers of a feature type, e.g. every point
-solver.
+solver. :func:`sift_angle_to_tangent` turns SIFT's angles into the
+orientations that the orientation and SIFT solvers take.
 
 .. autosummary::
    :toctree: generated/
 
     solver_ids
+    sift_angle_to_tangent
 
 Base classes
 ------------
@@ -127,7 +129,10 @@ Orientation-covariant solvers
 
 Solvers that leverage orientation-covariant features. These have
 ``feature_type == FeatureType.Orientation`` and require the ``ori`` parameter
-in :meth:`~Solver.estimate`.
+in :meth:`~Solver.estimate`: the keypoints' tangent directions, in radians.
+SIFT's angles are gradient directions: convert them with
+:func:`sift_angle_to_tangent` (see :ref:`the orientation convention
+<orientation_convention>`).
 
 .. autoclass:: BarathICCV2019Orientation
 .. autoclass:: ValtonenOrnhagICPR2026OrientationOneSided
@@ -138,7 +143,8 @@ Scale-and-orientation-covariant solvers
 
 Solvers that leverage scale-and-orientation-covariant features (e.g. SIFT).
 These have ``feature_type == FeatureType.ScaleAndOrientation`` and require
-both ``ori`` and ``scale`` parameters in :meth:`~Solver.estimate`.
+both ``ori`` and ``scale`` parameters in :meth:`~Solver.estimate`, with
+``ori`` as for the orientation-covariant solvers.
 
 .. autoclass:: BarathICCV2019SIFT
 
