@@ -818,7 +818,7 @@ TEST_CASE("GC-RANSAC - the grid neighborhood has cells smaller than the points' 
     std::vector<Eigen::Vector2d> x, y;
     std::vector<Eigen::Matrix2d> A;
     for (int i = 0; i < 400; ++i) {
-        x.emplace_back(u(rng), u(rng));
+        x.push_back({u(rng), u(rng)});
         y.push_back(0.9 * x.back());
         A.push_back(Eigen::Matrix2d::Random());
     }
@@ -1120,8 +1120,8 @@ TEST_CASE("SupeRANSAC - the settings that use grids") {
     outliers.resize(data.n_outliers);
     std::uniform_real_distribution<double> u(0.0, 1.0);
     for (int i : outliers) {
-        data.x[i] = lo_x + (hi_x - lo_x) * Eigen::Array2d(u(rng), u(rng));
-        data.y[i] = lo_y + (hi_y - lo_y) * Eigen::Array2d(u(rng), u(rng));
+        data.x[i] = lo_x + (hi_x - lo_x) * Eigen::Array2d{u(rng), u(rng)};
+        data.y[i] = lo_y + (hi_y - lo_y) * Eigen::Array2d{u(rng), u(rng)};
     }
     HomLib::Wadenback3DV2026::SolverSingleSided solver;
 
@@ -1155,7 +1155,7 @@ TEST_CASE("SupeRANSAC - the grid neighborhood has cells smaller than the points'
     std::uniform_real_distribution<double> u(-0.5, 0.5);
     std::vector<Eigen::Vector2d> x, y;
     for (int i = 0; i < 400; ++i) {
-        x.emplace_back(u(rng), u(rng));
+        x.push_back({u(rng), u(rng)});
         y.push_back(0.9 * x.back());
     }
     const DataMatrix data = HomLib::detail::pack_point_data(x, y);
@@ -1177,7 +1177,7 @@ TEST_CASE("SupeRANSAC - the grid neighborhood has cells smaller than the points'
     // With orientations, only the four coordinates are split into cells
     std::vector<Eigen::Vector2d> ori;
     for (int i = 0; i < 400; ++i)
-        ori.emplace_back(u(rng), u(rng));
+        ori.push_back({u(rng), u(rng)});
     const DataMatrix with_ori = HomLib::detail::pack_orientation_data(x, y, ori);
     const DataMatrix shifted_ori = with_ori.rowwise() - with_ori.colwise().minCoeff();
     HomLib::detail::initialize_neighborhood<6>(shifted_ori, graph, settings);
