@@ -73,6 +73,14 @@ set(EIGEN_INCLUDE_DIRS ${EIGEN3_INCLUDE_DIR})
 
 include_directories(${CMAKE_SOURCE_DIR})
 
+# The backends use only OpenCV's core and calib3d modules (cv::Mat, cv::findHomography and
+# cv::findFundamentalMat). Linking every module would also load videoio, which links FFmpeg:
+# on macOS, a Homebrew OpenCV built against another FFmpeg then fails to load. OpenCV 5 has no
+# calib3d module (both functions are in its geometry module): update the list when moving to it.
+if(HOMLIB_USE_SUPERANSAC OR HOMLIB_USE_GCRANSAC OR HOMLIB_USE_MAGSAC)
+    find_package(OpenCV REQUIRED COMPONENTS core calib3d)
+endif()
+
 if(HOMLIB_USE_SUPERANSAC)
     set(SUPERANSAC_INCLUDE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/superansac/include)
     add_subdirectory(thirdparty/superansac/src)
@@ -85,6 +93,14 @@ if(HOMLIB_USE_SUPERANSAC)
     # Python module, where the linker keeps only one definition of each inline member
     # (an ODR violation): rename SupeRANSAC's, in every target that uses its headers.
     target_compile_definitions(SupeRANSAC PUBLIC Graph=SuperansacGraph Energy=SuperansacEnergy)
+    # The submodule links every OpenCV module: link only those found above
+    foreach(_property LINK_LIBRARIES INTERFACE_LINK_LIBRARIES)
+        get_target_property(_superansac_libs SupeRANSAC ${_property})
+        if(_superansac_libs)
+            list(FILTER _superansac_libs EXCLUDE REGEX "^opencv_")
+            set_property(TARGET SupeRANSAC PROPERTY ${_property} ${_superansac_libs} ${OpenCV_LIBS})
+        endif()
+    endforeach()
 
     # SupeRansac::run updates its stopping test only when it runs local optimization inside the
     # loop, which is off by default, so every run takes maxIterations iterations
@@ -123,7 +139,6 @@ endif()
 # GC-RANSAC's headers: the GC-RANSAC backend uses them, and so does the MAGSAC backend (MAGSAC++
 # is built on GC-RANSAC's samplers, model and estimator classes)
 if(HOMLIB_USE_GCRANSAC OR HOMLIB_USE_MAGSAC)
-    find_package(OpenCV REQUIRED)
     set(_gcransac_dir ${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/graph-cut-ransac/src/pygcransac/include)
     set(GCRANSAC_INCLUDE_DIR ${_gcransac_dir})
 
